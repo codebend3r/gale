@@ -120,6 +120,43 @@ pub fn to_precision(x: f64, precision: usize) -> String {
   format!("{sign}{body}")
 }
 
+/// `x.toFixed(places)` for `places` in `0..=100`.
+///
+/// Rounds half away from zero on the exact decimal expansion of `x`.
+pub fn to_fixed(x: f64, places: usize) -> String {
+  if !x.is_finite() || x.abs() >= 1e21 {
+    return to_js_string(x);
+  }
+  let places = places.min(100);
+  // Every finite double has at most 1074 decimal places, so this prints it
+  // without any rounding.
+  let exact = format!("{:.1100}", x.abs());
+  let (whole, fraction) = exact.split_once('.').unwrap_or((&exact, ""));
+  let mut digits: Vec<u8> = whole.bytes().chain(fraction.bytes().take(places)).collect();
+  if fraction.as_bytes()[places] >= b'5' {
+    // Round up, carrying through trailing nines.
+    match digits.iter().rposition(|&digit| digit != b'9') {
+      Some(i) => {
+        digits[i] += 1;
+        digits[i + 1..].fill(b'0');
+      }
+      None => {
+        digits.fill(b'0');
+        digits.insert(0, b'1');
+      }
+    }
+  }
+  let mut text = String::from_utf8(digits).unwrap_or_default();
+  if places > 0 {
+    text.insert(text.len() - places, '.');
+  }
+  // JavaScript keeps the sign of a negative number that rounds to zero.
+  if x < 0.0 {
+    text.insert(0, '-');
+  }
+  text
+}
+
 /// `Number(text)` for a JavaScript string: surrounding whitespace is ignored,
 /// an empty string is 0, `0x`/`0o`/`0b` integers are read in their base, and
 /// anything else that is not a whole decimal literal (or `Infinity`) is NaN.
@@ -220,6 +257,21 @@ fn decimal_literal_len(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn to_fixed_rounds_as_javascript_does() {
+    for (x, places, expected) in [
+      (0.125, 2, "0.13"),
+      (1.005, 2, "1.00"),
+      (9.999, 2, "10.00"),
+      (1.5, 0, "2"),
+      (-0.000015, 4, "-0.0000"),
+      (0.0, 2, "0.00"),
+      (1e21, 2, "1e+21"),
+    ] {
+      assert_eq!(to_fixed(x, places), expected, "{x} {places}");
+    }
+  }
 
   #[test]
   fn to_js_string_matches_v8() {
