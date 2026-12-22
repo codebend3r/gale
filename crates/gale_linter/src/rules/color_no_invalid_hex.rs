@@ -1,10 +1,12 @@
 use gale_css_parser::postcss_tree::PostcssTree;
+use gale_css_parser::value_parser;
 use gale_diagnostics::{Diagnostic, Span};
 
 use crate::hex_colors::is_valid_hex;
 use crate::lint_env::LintEnv;
 use crate::options::{InvalidOption, Setting};
 use crate::rule::{Check, RuleContext, declare_rule};
+use crate::rules::spacing::index_in;
 
 const NAME: &str = "color-no-invalid-hex";
 
@@ -31,109 +33,59 @@ impl ColorNoInvalidHexCheck {
 }
 
 impl Check for ColorNoInvalidHexCheck {
-  /// Flags hex colors whose digit count is not 3, 4, 6 or 8 in the
-  /// declarations of style rules, at the color, as Stylelint reports it.
+  /// Flags the words of every declaration's value that start with an invalid
+  /// hex color, at the color, as Stylelint reports it: functions whose name
+  /// ends in `url` are left alone.
   fn check(&self, tree: &PostcssTree, _ctx: &RuleContext) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for decl in tree.walk_decls() {
-      if !decl.in_style_rule() {
+      // Stylelint reads `decl.value`, without the comments next to spaces,
+      // and counts from the start of the declaration without a `*` or `_`
+      // hack: its columns are early by what each leaves out.
+      let hack = decl.prop_start() - decl.span().offset;
+      let value = decl.value();
+      if !value.contains('#') || value.contains('[') {
         continue;
       }
-      let value = decl.raw_value();
-      for (offset, hex) in hex_candidates(&value) {
+      let parsed = value_parser::parse(value);
+      value_parser::walk(&parsed, &mut |node| {
+        if node.is_function() && node.value.ends_with("url") {
+          return false;
+        }
+        if !node.is_word() {
+          return true;
+        }
+        let Some(rest) = node.value.strip_prefix('#') else {
+          return true;
+        };
+        let digits = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        if digits == 0 {
+          return true;
+        }
+        let hex = &node.value[..=digits];
         if !is_valid_hex(hex) {
+          let at = |index| index_in(tree.source(), decl.value_start() - hack, value, index);
+          let start = at(node.source_index);
           diags.push(
             Diagnostic::new(NAME, format!("Unexpected invalid hex color \"{hex}\""))
-              .span(Span::new(decl.value_start() + offset, hex.len())),
+              .message_args([hex])
+              .span(Span::from_range(start, at(node.source_index + hex.len()))),
           );
         }
-      }
+        true
+      });
     }
     diags
   }
-}
-
-/// The words after a `#` in a value, with their offsets: hex colors, valid
-/// or not.  Unlike [`crate::hex_colors::find_hex_colors`] it reads any
-/// letters and digits, as an invalid color is what this rule looks for.
-/// Skips:
-/// - Content inside `url(…)` (URLs may contain `#fragment` references)
-/// - Comments: `/* … */`, and `//` to the end of the line (SCSS line
-///   comments that may leak into the value)
-/// - `#{}` SCSS interpolation
-fn hex_candidates(value: &str) -> Vec<(usize, &str)> {
-  let mut colors = Vec::new();
-  let bytes = value.as_bytes();
-  let len = bytes.len();
-
-  let mut i = 0;
-  while i < len {
-    // Skip SCSS line comments (// to end of line)
-    if bytes[i..].starts_with(b"//") {
-      while i < len && bytes[i] != b'\n' {
-        i += 1;
-      }
-      continue;
-    }
-
-    // Skip block comments, which value-parser reads as comment nodes.
-    if bytes[i..].starts_with(b"/*") {
-      i = value[i + 2..].find("*/").map_or(len, |end| i + 2 + end + 2);
-      continue;
-    }
-
-    // Skip url(…)
-    if bytes[i..].starts_with(b"url(") {
-      i += 4;
-      let mut depth = 1;
-      while i < len && depth > 0 {
-        match bytes[i] {
-          b'(' => depth += 1,
-          b')' => depth -= 1,
-          _ => {}
-        }
-        i += 1;
-      }
-      continue;
-    }
-
-    if bytes[i] == b'#' {
-      // Skip SCSS interpolation #{…}
-      if i + 1 < len && bytes[i + 1] == b'{' {
-        i += 2;
-        let mut depth = 1;
-        while i < len && depth > 0 {
-          match bytes[i] {
-            b'{' => depth += 1,
-            b'}' => depth -= 1,
-            _ => {}
-          }
-          i += 1;
-        }
-        continue;
-      }
-
-      let start = i;
-      i += 1;
-      while i < len && bytes[i].is_ascii_alphanumeric() {
-        i += 1;
-      }
-      if i > start + 1 {
-        colors.push((start, &value[start..i]));
-      }
-    } else {
-      i += 1;
-    }
-  }
-
-  colors
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  use crate::testing::{CheckSource, configured, ctx_with_source, invalid_options};
+  use crate::testing::{CheckSource, configured, ctx_with_source, invalid_options, lint};
+  use gale_css_parser::Syntax;
+  use serde_json::json;
 
   fn check(value: &str) -> Vec<Diagnostic> {
     let source = format!("a {{ color: {value}; }}");
@@ -165,6 +117,70 @@ mod tests {
   fn skips_comments_and_urls() {
     assert!(check("red /* #zz */").is_empty());
     assert!(check("url(a.svg#zz)").is_empty());
+  }
+
+  /// The column and colour of each report in a one-line `source`.
+  fn reported(source: &str, syntax: Syntax) -> Vec<(usize, &str)> {
+    lint(NAME, json!(true), source, syntax)
+      .into_iter()
+      .map(|d| {
+        let color = d.message.split('"').nth(1).unwrap_or_default();
+        let start = d.span.offset;
+        let found = source
+          .find(color)
+          .map_or("", |_| &source[start..start + d.span.length]);
+        (start + 1, found)
+      })
+      .collect()
+  }
+
+  #[test]
+  fn reads_every_declaration() {
+    assert_eq!(
+      reported(":root { --a: #12345; }", Syntax::Css),
+      [(14, "#12345")]
+    );
+    assert_eq!(
+      reported("@font-face { x: #zz; }", Syntax::Css),
+      [(17, "#zz")]
+    );
+    assert_eq!(reported("$a: #12345;", Syntax::Scss), [(5, "#12345")]);
+    // Only a lower case `url` is left alone.
+    assert_eq!(
+      reported("@font-face { x: URL(#zz); }", Syntax::Css).len(),
+      1
+    );
+  }
+
+  #[test]
+  fn reads_only_the_words_of_a_value() {
+    let css = "a { b: \"#gg\"; c: src-url(#zz); d: x#zz; e: [#zz]; f: //x; }";
+    assert!(reported(css, Syntax::Css).is_empty());
+  }
+
+  #[test]
+  fn counts_columns_as_stylelint_does() {
+    // A hack and a comment dropped from the value each move the column back.
+    let columns = |css| {
+      lint(NAME, json!(true), css, Syntax::Css)
+        .into_iter()
+        .map(|d| d.span.offset + 1)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(columns("a { *b: #12345 }"), [8]);
+    assert_eq!(columns("a { b: 1px /* x */ #12 }"), [13]);
+  }
+
+  #[test]
+  fn counts_the_characters_of_a_comment_as_stylelint_does() {
+    // Stylelint reports columns 13 to 16, which end inside the comment.
+    let css = "a { b: 1px /* \u{e9}\u{e9}\u{e9}\u{e9} */ #12 \u{e9}}";
+    let found = lint(NAME, json!(true), css, Syntax::Css);
+    let texts: Vec<_> = found
+      .iter()
+      .map(|d| &css[d.span.offset..d.span.offset + d.span.length])
+      .collect();
+    assert_eq!(texts, ["* \u{e9}"]);
   }
 
   #[test]
