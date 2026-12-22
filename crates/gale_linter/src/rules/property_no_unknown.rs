@@ -1,38 +1,34 @@
 use gale_css_parser::postcss_tree::{NodeRef, PostcssTree};
 use gale_diagnostics::{Diagnostic, Span};
 
+use crate::autoprefixable::vendor_prefix_len;
 use crate::data::is_known_property;
 use crate::lint_env::LintEnv;
 use crate::options::{InvalidOption, Matchers, Setting};
 use crate::rule::{Check, RuleContext, declare_rule};
-
-/// Pattern matcher for ignoreProperties — supports plain strings and regex-like "/pattern/".
-enum PropertyMatcher {
-  Exact(String),
-  Regex(std::sync::Arc<crate::pattern::Regex>),
-}
-
-impl PropertyMatcher {
-  /// Builds a matcher: `/…/` is a regex, anything else an exact lowercase name.
-  fn from_pattern(pattern: &str) -> Self {
-    match crate::pattern::regex_entry(pattern) {
-      Some(re) => PropertyMatcher::Regex(re),
-      None => PropertyMatcher::Exact(pattern.to_ascii_lowercase()),
-    }
-  }
-
-  /// Whether the property matches, comparing case-insensitively for exact names.
-  fn matches(&self, lower_prop: &str, original_prop: &str) -> bool {
-    match self {
-      PropertyMatcher::Exact(s) => lower_prop == s,
-      PropertyMatcher::Regex(re) => {
-        crate::pattern::is_match(re, original_prop) || crate::pattern::is_match(re, lower_prop)
-      }
-    }
-  }
-}
+use crate::standard_syntax::is_standard_syntax_property;
 
 const NAME: &str = "property-no-unknown";
+
+/// Stylelint's `nestingSupportedAtKeywords`: the at-rules that hold
+/// declarations of CSS properties; any other ancestor makes them descriptors.
+const NESTING_SUPPORTED_AT_RULES: &[&str] = &[
+  "apply",
+  "container",
+  "layer",
+  "media",
+  "scope",
+  "starting-style",
+  "supports",
+];
+
+/// Stylelint's `isDescriptorDeclaration`.
+fn is_descriptor_declaration(node: NodeRef) -> bool {
+  node
+    .ancestors()
+    .filter_map(NodeRef::as_at_rule)
+    .any(|at| !NESTING_SUPPORTED_AT_RULES.contains(&at.name().to_ascii_lowercase().as_str()))
+}
 
 declare_rule! {
   pub struct PropertyNoUnknown => PropertyNoUnknownCheck {
@@ -44,83 +40,63 @@ declare_rule! {
 
 /// `property-no-unknown` as configured.
 pub struct PropertyNoUnknownCheck {
-  /// `ignoreProperties`: names (any case) and `/regex/` entries.
-  ignore_properties: Vec<PropertyMatcher>,
+  /// `ignoreProperties`: exact names and `/regex/` entries.
+  ignore_properties: Matchers,
   /// `ignoreSelectors`: the selectors of rules whose properties are not
   /// checked.
   ignore_selectors: Matchers,
+  /// `ignoreAtRules`: the at-rules whose properties are not checked.
+  ignore_at_rules: Matchers,
 }
 
 impl PropertyNoUnknownCheck {
   /// Stylelint's options: `true`, then `ignoreProperties`, `checkPrefixed`,
   /// `ignoreSelectors` and `ignoreAtRules`.  Gale accepts but does not yet
-  /// apply `checkPrefixed` and `ignoreAtRules`.
+  /// apply `checkPrefixed`: it carries no vendor-prefixed property data.
   fn from_setting(setting: &Setting, _env: &LintEnv) -> Result<Self, Vec<InvalidOption>> {
     let mut options = setting.options();
     options.no_primary();
-    let ignore_properties = options.strings("ignoreProperties");
+    let ignore_properties = options.matchers("ignoreProperties");
     options.flag("checkPrefixed");
     let ignore_selectors = options.matchers("ignoreSelectors");
-    options.strings("ignoreAtRules");
+    let ignore_at_rules = options.matchers("ignoreAtRules");
     options.finish()?;
     Ok(Self {
-      ignore_properties: ignore_properties
-        .iter()
-        .map(|pattern| PropertyMatcher::from_pattern(pattern))
-        .collect(),
+      ignore_properties,
       ignore_selectors,
+      ignore_at_rules,
     })
   }
 }
 
 impl Check for PropertyNoUnknownCheck {
   /// Flags properties that are not standard CSS, skipping any matched by
-  /// `ignoreProperties`.
-  ///
-  /// Only the declarations of style rules are read (keyframe blocks
-  /// included); Stylelint also reads those of at-rules.
-  fn check(&self, tree: &PostcssTree, ctx: &RuleContext) -> Vec<Diagnostic> {
+  /// `ignoreProperties`; descriptors of at-rules such as `@font-face` and
+  /// `@keyframes` are not properties.
+  fn check(&self, tree: &PostcssTree, _ctx: &RuleContext) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for decl in tree.walk_decls() {
-      let Some(rule) = decl.parent().and_then(NodeRef::as_rule) else {
-        continue;
-      };
-      // SCSS nested properties (`font: { family: x }`) and other
-      // non-standard declarations are not properties.
-      if !decl.is_standard_syntax() || self.ignore_selectors.matches(rule.selector()) {
-        continue;
-      }
       let prop = decl.prop();
-      // Skip custom properties and vendor-prefixed
-      if prop.starts_with("--") || prop.starts_with('-') {
+      if !decl.is_standard_syntax() || is_descriptor_declaration(decl.node()) {
         continue;
       }
-      // Skip SCSS variable declarations ($var)
-      if matches!(
-        ctx.syntax,
-        gale_css_parser::Syntax::Scss | gale_css_parser::Syntax::Sass
-      ) && prop.starts_with('$')
+      if !is_standard_syntax_property(prop) || prop.starts_with("--") || vendor_prefix_len(prop) > 0
       {
         continue;
       }
-      // Skip properties containing SCSS interpolation #{...}
-      if matches!(
-        ctx.syntax,
-        gale_css_parser::Syntax::Scss | gale_css_parser::Syntax::Sass
-      ) && prop.contains("#{")
+      if self.ignore_properties.matches(prop) {
+        continue;
+      }
+      if let Some(rule) = decl.parent().and_then(NodeRef::as_rule)
+        && self.ignore_selectors.matches(rule.selector())
       {
         continue;
       }
-      // Skip Less variable declarations (@var)
-      if ctx.syntax == gale_css_parser::Syntax::Less && prop.starts_with('@') {
-        continue;
-      }
-      // Skip explicitly ignored properties (exact match or regex pattern)
-      let prop_lower = prop.to_ascii_lowercase();
-      if self
-        .ignore_properties
-        .iter()
-        .any(|m| m.matches(&prop_lower, prop))
+      if decl
+        .node()
+        .ancestors()
+        .filter_map(NodeRef::as_at_rule)
+        .any(|at| self.ignore_at_rules.matches(at.name()))
       {
         continue;
       }
@@ -142,7 +118,8 @@ mod tests {
   use super::*;
   use gale_css_parser::Syntax;
 
-  use crate::testing::{CheckSource, configured, context, ctx_with_source};
+  use crate::testing::{CheckSource, configured, context, ctx_with_source, lint};
+  use serde_json::json;
 
   /// A rule `sel` holding the declarations `props`.
   fn style_node(sel: &str, props: &[(&str, &str)]) -> String {
@@ -184,13 +161,61 @@ mod tests {
     assert!(rule.check_source(&context(less, Syntax::Less)).is_empty());
   }
 
+  /// The line and property of each report in `source`.
+  fn reported(options: serde_json::Value, source: &str, syntax: Syntax) -> Vec<(usize, &str)> {
+    lint(NAME, options, source, syntax)
+      .into_iter()
+      .map(|d| {
+        let line = source[..d.span.offset].matches('\n').count() + 1;
+        (line, &source[d.span.offset..d.span.offset + d.span.length])
+      })
+      .collect()
+  }
+
   #[test]
-  fn reads_only_the_declarations_of_style_rules() {
-    let rule = configured(&PropertyNoUnknown, None);
-    let source = "@keyframes k { to { colr: red; } }\n@font-face { colr: x; }";
-    let d = rule.check_source(&ctx_with_source(source));
-    assert_eq!(d.len(), 1);
-    assert_eq!(d[0].span.offset, 20);
+  fn reads_the_declarations_of_at_rules_that_nest_css() {
+    let css = "@media print { colr: red; }\n\
+      @supports (a: b) { colr: red; }\n\
+      a { @container x (width > 1px) { colr: red; } }";
+    assert_eq!(
+      reported(json!(true), css, Syntax::Css),
+      [(1, "colr"), (2, "colr"), (3, "colr")]
+    );
+  }
+
+  #[test]
+  fn skips_the_descriptors_of_other_at_rules() {
+    let scss = "@keyframes k { to { colr: red; } }\n\
+      @font-face { colr: x; }\n\
+      @mixin m { a { colr: x; } }\n\
+      a { @include n { colr: x; } }";
+    assert!(reported(json!(true), scss, Syntax::Scss).is_empty());
+  }
+
+  #[test]
+  fn skips_less_merge_properties() {
+    let less = "a { colr+: 1; colr+_: 2; }";
+    assert!(reported(json!(true), less, Syntax::Less).is_empty());
+  }
+
+  #[test]
+  fn skips_only_a_whole_vendor_prefix() {
+    let css = "a { -x-colr: 1; -colr: 2; }";
+    assert_eq!(reported(json!(true), css, Syntax::Css), [(1, "-colr")]);
+  }
+
+  #[test]
+  fn honours_ignore_at_rules() {
+    let options = json!([true, { "ignoreAtRules": ["/^sup/", "media"] }]);
+    let css = "@supports (a: b) { colr: x; }\n@media print { a { colr: x; } }\na { colr: x; }";
+    assert_eq!(reported(options, css, Syntax::Css), [(3, "colr")]);
+  }
+
+  #[test]
+  fn ignore_properties_is_case_sensitive() {
+    let options = json!([true, { "ignoreProperties": ["mso-foo", "/^mso-b/"] }]);
+    let css = "a { Mso-Foo: 1; mso-bar: 1; mso-foo: 1 }";
+    assert_eq!(reported(options, css, Syntax::Css), [(1, "Mso-Foo")]);
   }
 
   #[test]
