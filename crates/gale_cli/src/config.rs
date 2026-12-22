@@ -15,7 +15,7 @@ use gale_linter::{DisableOptions, LintEnv};
 
 use crate::args::Cli;
 use crate::cache::{CacheStrategy, resolve_cache_path};
-use crate::exit::{EXIT_FATAL, EXIT_INVALID_CONFIG, Exit};
+use crate::exit::{EXIT_FATAL, EXIT_INVALID_CONFIG, EXIT_INVALID_USAGE, Exit};
 use crate::report::choose_formatter;
 
 /// Load the root config: the `--config` file, else the closest config to
@@ -35,6 +35,16 @@ pub(crate) fn load_root_config(cli: &Cli) -> Result<RootConfig, Exit> {
         err.path.display(),
         err.error
       ),
+    )
+  })
+}
+
+/// Follow `version` for the whole run (`--stylelint-version`).
+pub(crate) fn pin_stylelint_version(version: &str) -> Result<(), Exit> {
+  gale_linter::stylelint_version::pin(version).ok_or_else(|| {
+    Exit::new(
+      EXIT_INVALID_USAGE,
+      format!("Error: --stylelint-version takes MAJOR.MINOR.PATCH, not \"{version}\""),
     )
   })
 }
