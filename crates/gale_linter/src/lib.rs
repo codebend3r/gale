@@ -9,6 +9,7 @@ pub mod disables;
 pub mod embedded;
 pub mod empty_lines;
 pub mod hex_colors;
+pub mod important;
 pub mod js_number;
 pub mod known_rules;
 pub mod lint_env;
