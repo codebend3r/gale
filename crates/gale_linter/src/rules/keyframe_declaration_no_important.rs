@@ -1,6 +1,7 @@
 use gale_css_parser::postcss_tree::{AtRuleRef, NodeRef, PostcssTree};
 use gale_diagnostics::Diagnostic;
 
+use crate::important::important_position;
 use crate::lint_env::LintEnv;
 use crate::options::{InvalidOption, Setting};
 use crate::rule::{Check, RuleContext, declare_rule};
@@ -36,12 +37,12 @@ impl KeyframeDeclarationNoImportantCheck {
 }
 
 impl Check for KeyframeDeclarationNoImportantCheck {
-  /// Flags every `!important` declaration in a `@keyframes` block or in
-  /// one of its keyframe selectors: browsers ignore them there.
+  /// Flags every `!important` declaration anywhere in a `@keyframes` block:
+  /// browsers ignore them there.
   fn check(&self, tree: &PostcssTree, _context: &RuleContext) -> Vec<Diagnostic> {
     tree
       .walk_decls()
-      .filter(|decl| decl.important() && in_keyframes_block(decl.node()))
+      .filter(|decl| decl.important() && in_keyframes(decl.node()))
       .map(|decl| {
         Diagnostic::new(
           NAME,
@@ -50,25 +51,19 @@ impl Check for KeyframeDeclarationNoImportantCheck {
             decl.prop()
           ),
         )
-        .span(decl.span())
+        .span(important_position(decl))
       })
       .collect()
   }
 }
 
-/// Whether `decl` sits directly in a `@keyframes` block, or in a rule that
-/// does.
-fn in_keyframes_block(decl: NodeRef) -> bool {
-  let Some(parent) = decl.parent() else {
-    return false;
-  };
-  let block = match parent.as_rule() {
-    Some(rule) => rule.parent(),
-    None => Some(parent),
-  };
-  block
-    .and_then(NodeRef::as_at_rule)
-    .is_some_and(AtRuleRef::is_keyframes)
+/// Whether `node` sits anywhere in an at-rule Stylelint takes for
+/// `@keyframes`, which leaves out unknown vendor prefixes.
+fn in_keyframes(node: NodeRef) -> bool {
+  node
+    .ancestors()
+    .filter_map(NodeRef::as_at_rule)
+    .any(AtRuleRef::is_keyframes)
 }
 
 #[cfg(test)]
@@ -103,7 +98,7 @@ mod tests {
         ),
         [(
           "Unexpected !important in keyframe declaration \"opacity\"".to_string(),
-          "opacity: 0 !important;"
+          "!important"
         )]
       );
     }
@@ -113,6 +108,19 @@ mod tests {
   fn reports_declarations_directly_in_the_at_rule() {
     let d = check("@keyframes fade { opacity: 0 !important }", Syntax::Scss);
     assert_eq!(d.len(), 1);
+  }
+
+  #[test]
+  fn reports_declarations_at_any_depth() {
+    for source in [
+      "@keyframes fade { to { @media print { opacity: 0 ! important } } }",
+      "@keyframes fade { @if $b { to { opacity: 0 ! important } } }",
+      "@keyframes fade { to { @include m { opacity: 0 ! important } } }",
+    ] {
+      let found = check(source, Syntax::Scss);
+      assert_eq!(found.len(), 1, "{source}");
+      assert_eq!(found[0].1, "! important", "{source}");
+    }
   }
 
   #[test]
