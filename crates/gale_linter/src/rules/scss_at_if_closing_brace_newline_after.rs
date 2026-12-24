@@ -1,8 +1,8 @@
 use gale_css_parser::Syntax;
 use gale_css_parser::postcss_tree::PostcssTree;
-use gale_diagnostics::{Diagnostic, Span};
+use gale_diagnostics::Diagnostic;
 
-use crate::braces::{ChainHead, ChainReading, scss_chain_closes};
+use crate::braces::{Conditional, conditional_newline_after};
 use crate::lint_env::LintEnv;
 use crate::options::{InvalidOption, Setting};
 use crate::rule::{Check, RuleContext, declare_rule};
@@ -10,12 +10,11 @@ use crate::rule::{Check, RuleContext, declare_rule};
 const NAME: &str = "scss/at-if-closing-brace-newline-after";
 
 declare_rule! {
-  /// Require a newline or disallow whitespace after the closing brace of
-  /// `@if` statements that are NOT followed by `@else`.
+  /// Require or disallow a newline after the closing brace of `@if`
+  /// statements.
   ///
-  /// Default: `"always-last-in-chain"` — require a newline after the closing
-  /// brace of the last `@if`/`@else if` in a chain (i.e. when not followed
-  /// by `@else`).
+  /// Default: `"always-last-in-chain"` — require a newline after an `@if`
+  /// that ends its chain, and disallow one before an `@else`.
   ///
   /// Equivalent to `scss/at-if-closing-brace-newline-after`.
   pub struct ScssAtIfClosingBraceNewlineAfter => ScssAtIfClosingBraceNewlineAfterCheck {
@@ -25,55 +24,32 @@ declare_rule! {
   }
 }
 
-/// `scss/at-if-closing-brace-newline-after` as configured.
-pub struct ScssAtIfClosingBraceNewlineAfterCheck {
-  /// The primary option: `"always-last-in-chain"`.
-  expectation: &'static str,
-}
+/// `scss/at-if-closing-brace-newline-after`, whose only primary option is
+/// `"always-last-in-chain"`.
+pub struct ScssAtIfClosingBraceNewlineAfterCheck;
 
 impl ScssAtIfClosingBraceNewlineAfterCheck {
   /// Stylelint's options: `"always-last-in-chain"` (also when not given), then
   /// `disableFix`.
   fn from_setting(setting: &Setting, _env: &LintEnv) -> Result<Self, Vec<InvalidOption>> {
     let mut options = setting.options();
-    let expectation = options
-      .primary_one_of(&["always-last-in-chain"])
-      .unwrap_or("always-last-in-chain");
+    options.primary_one_of(&["always-last-in-chain"]);
     // Upstream validates `{ disableFix: isBoolean }`, so any other key is
     // unknown.
     options.disable_fix();
     options.finish()?;
-    Ok(Self { expectation })
+    Ok(Self)
   }
 }
 
 impl Check for ScssAtIfClosingBraceNewlineAfterCheck {
-  /// Flags an `@if` closing brace, when no `@else` follows, whose trailing
-  /// newline does not match the option.
-  fn check(&self, _tree: &PostcssTree, ctx: &RuleContext) -> Vec<Diagnostic> {
+  /// Flags an `@if` block followed by an `@else` on another line, or by
+  /// anything else on the same line.
+  fn check(&self, tree: &PostcssTree, ctx: &RuleContext) -> Vec<Diagnostic> {
     if !matches!(ctx.syntax, Syntax::Scss | Syntax::Sass) {
       return vec![];
     }
-
-    if self.expectation != "always-last-in-chain" {
-      return vec![];
-    }
-
-    scss_chain_closes(
-      ctx.source,
-      ChainReading::IfRules,
-      &[ChainHead::If, ChainHead::ElseIf],
-    )
-    .into_iter()
-    .filter(|c| !c.else_after_blanks && !c.line_ends_after)
-    .map(|c| {
-      Diagnostic::new(
-        NAME,
-        "Expected newline after closing brace of @if".to_string(),
-      )
-      .span(Span::new(c.close, 1))
-    })
-    .collect()
+    conditional_newline_after(tree, ctx.source, Conditional::If, NAME)
   }
 }
 
@@ -128,6 +104,38 @@ mod tests {
     let rule = configured(&ScssAtIfClosingBraceNewlineAfter, None);
     let ctx = ctx_with_source("@if { } .foo {}");
     assert!(rule.check_source(&ctx).is_empty());
+  }
+
+  #[test]
+  fn reports_like_stylelint_scss() {
+    let rule = configured(&ScssAtIfClosingBraceNewlineAfter, None);
+    for (source, expected) in [
+      (
+        "@if $a {}\n@else {}",
+        Some((9, "Unexpected newline after \"}\" of @if statement")),
+      ),
+      (
+        "@if $a {} b {}",
+        Some((9, "Expected newline after \"}\" of @if statement")),
+      ),
+      (
+        "c { @if $a {} top: 0 }",
+        Some((13, "Expected newline after \"}\" of @if statement")),
+      ),
+      (
+        "@if $a {} // note",
+        Some((9, "Expected newline after \"}\" of @if statement")),
+      ),
+      ("c { @if $a {} }", None),
+      ("@if $a {} @else if $b {} c {}", None),
+    ] {
+      let reports = rule.check_source(&scss_ctx_with_source(source));
+      let found: Vec<_> = reports
+        .iter()
+        .map(|d| (d.span.offset, d.message.as_str()))
+        .collect();
+      assert_eq!(found, Vec::from_iter(expected), "{source}");
+    }
   }
 
   #[test]
