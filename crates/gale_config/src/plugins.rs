@@ -10,6 +10,7 @@ const KNOWN_PLUGINS: &[&str] = &[
   "stylelint-no-unsupported-browser-features",
   "stylelint-declaration-block-no-ignored-properties",
   "stylelint-value-no-unknown-custom-properties",
+  "stylelint-declaration-strict-value",
 ];
 
 /// Extract plugin name strings from the raw `plugins` JSON value.
