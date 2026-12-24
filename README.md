@@ -194,6 +194,7 @@ Gale walks up from the working directory and uses the first config it finds, in 
 - **Parallel linting** using all CPU cores
 - **Inline disable comments** (`stylelint-disable` and `gale-disable`)
 - **Text, string, JSON, compact, verbose, TAP, and unix** output formatters; JSON matches Stylelint's result shape field-for-field
+- **GitHub Actions annotations** with `--formatter github`, which Stylelint removed in v17
 - **Built for coding agents**: the `gale:strict` preset and the `agent` formatter keep AI-written CSS in line when an agent lints after every edit (see [Using Gale with coding agents](docs/agents.md))
 - **Programmatic Node.js API** (`lint()`, `resolveConfig()`, `formatters`) modeled on `stylelint.lint()`, usable from both ESM and CommonJS
 - **JavaScript regular expressions** in rule options, including lookahead, lookbehind and backreferences, as a bare pattern or a `/pattern/flags` literal
@@ -433,7 +434,7 @@ gale [OPTIONS] [FILES]...
 | `--fix` | Automatically fix problems |
 | `--fix=lax` | Accepted for Stylelint compatibility; gale recovers from every syntax error, so it fixes like `--fix` |
 | `-q, --quiet` | Only report errors |
-| `-f, --formatter <type>` | Output: `text`, `string`, `json`, `compact`, `verbose`, `tap`, `unix`, `agent`. Defaults to the config's `formatter`, else `text`. An unknown value is rejected, on the command line or in the config |
+| `-f, --formatter <type>` | Output: `text`, `string`, `json`, `compact`, `verbose`, `tap`, `unix`, `agent`, `github`. Defaults to the config's `formatter`, else `text`. An unknown value is rejected, on the command line or in the config |
 | `-c, --config <path>` | Config file path |
 | `--max-warnings <n>` | Error if warnings exceed threshold |
 | `--cache` | Skip unchanged files |
@@ -648,7 +649,7 @@ gale_cli         CLI definition (clap), file discovery, orchestration
   +-- gale_linter       Rule trait, registry, runner, 279 built-in rules
   |     +-- gale_css_parser    CSS/SCSS/Less parser (the PostCSS-shaped tree)
   |     +-- gale_diagnostics   Span, Diagnostic, LintResult, Fix/Edit types
-  +-- gale_formatter    Output formatters (text, json, compact, verbose, tap, unix, agent)
+  +-- gale_formatter    Output formatters (text, json, compact, verbose, tap, unix, agent, github)
   +-- gale_lsp          Language Server Protocol server
 ```
 

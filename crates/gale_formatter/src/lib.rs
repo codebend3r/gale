@@ -525,6 +525,78 @@ impl Formatter for AgentFormatter {
 }
 
 // ---------------------------------------------------------------------------
+// GithubFormatter
+// ---------------------------------------------------------------------------
+
+/// GitHub Actions annotations, in the layout of the `github` formatter
+/// Stylelint had until v17.
+///
+/// One [workflow command] per problem, which GitHub shows on the line of the
+/// pull request it is about.  Invalid options come first, without a position:
+/// they fail the run too.  A clean run prints nothing.
+///
+/// Unlike Stylelint's, it escapes what GitHub reads as syntax, so a message
+/// quoting a selector written over two lines keeps its second line.
+///
+/// ```text
+/// ::error file=/work/src/app.css,line=2,col=3,endLine=2,endColumn=5,title=Gale problem::Unexpected empty block (block-no-empty)
+/// ```
+///
+/// [workflow command]: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands
+pub struct GithubFormatter;
+
+impl Formatter for GithubFormatter {
+  /// Emits one `::error` or `::warning` command per line.
+  fn format(&self, results: &[StylelintResult]) -> String {
+    let mut output = String::new();
+
+    for text in distinct_invalid_options(results) {
+      output.push_str(&format!(
+        "::error title=Gale problem::Invalid Option: {}\n",
+        github_escape(text)
+      ));
+    }
+
+    for result in results {
+      let file = github_escape_property(&result.source);
+      for warning in &result.warnings {
+        let command = if warning.is_error() {
+          "error"
+        } else {
+          "warning"
+        };
+        output.push_str(&format!(
+          "::{command} file={file},line={},col={}",
+          warning.line, warning.column
+        ));
+        if let (Some(line), Some(column)) = (warning.end_line, warning.end_column) {
+          output.push_str(&format!(",endLine={line},endColumn={column}"));
+        }
+        output.push_str(&format!(
+          ",title=Gale problem::{}\n",
+          github_escape(&warning.text)
+        ));
+      }
+    }
+
+    output
+  }
+}
+
+/// Escapes the message of a workflow command, which ends at the line break.
+fn github_escape(value: &str) -> String {
+  value
+    .replace('%', "%25")
+    .replace('\r', "%0D")
+    .replace('\n', "%0A")
+}
+
+/// Escapes a property of a workflow command, which also ends at `,` or `:`.
+fn github_escape_property(value: &str) -> String {
+  github_escape(value).replace(':', "%3A").replace(',', "%2C")
+}
+
+// ---------------------------------------------------------------------------
 // TapFormatter
 // ---------------------------------------------------------------------------
 
@@ -672,7 +744,7 @@ pub fn strip_ansi(input: &str) -> String {
 
 /// Every formatter name `--formatter` accepts.
 pub const FORMATTER_NAMES: &[&str] = &[
-  "text", "string", "json", "compact", "verbose", "tap", "unix", "agent",
+  "text", "string", "json", "compact", "verbose", "tap", "unix", "agent", "github",
 ];
 
 /// Create a formatter by name, choosing whether `text` and `verbose` colour
@@ -688,6 +760,7 @@ pub fn create_formatter_with_color(format_type: &str, color: bool) -> Box<dyn Fo
     "compact" => Box::new(CompactFormatter),
     "unix" => Box::new(UnixFormatter),
     "agent" => Box::new(AgentFormatter),
+    "github" => Box::new(GithubFormatter),
     "tap" => Box::new(TapFormatter),
     "verbose" => Box::new(VerboseFormatter { color }),
     _ => Box::new(TextFormatter { color }),
