@@ -164,7 +164,7 @@ decision; a ❌ under Stylelint is something Gale adds on top.
 | `tap` | Test Anything Protocol | ✅ | ✅ |
 | `unix` | `file:line:col: message [rule]` | ✅ | ✅ |
 | `agent` | One compiler-style line per problem with a `fixable` marker, then a summary; silent when clean | ✅ Command line only | ❌ |
-| `github` | GitHub Actions annotations | ❌ Removed in v17 | ❌ Removed in v17 |
+| `github` | GitHub Actions annotations | ✅ Command line only | ❌ Removed in v17 |
 | Custom formatter module | Any exported function | ❌ | ✅ `--custom-formatter` |
 | Unknown formatter rejected | Typo in `--formatter` or the `formatter` config key is an error, not a silent fallback | ✅ | ✅ |
 
