@@ -1,8 +1,8 @@
 use gale_css_parser::Syntax;
 use gale_css_parser::postcss_tree::PostcssTree;
-use gale_diagnostics::{Diagnostic, Span};
+use gale_diagnostics::Diagnostic;
 
-use crate::braces::{ChainHead, ChainReading, scss_chain_closes};
+use crate::braces::{Conditional, conditional_space_after};
 use crate::lint_env::LintEnv;
 use crate::options::{InvalidOption, Setting};
 use crate::rule::{Check, RuleContext, declare_rule};
@@ -43,30 +43,19 @@ impl ScssAtElseClosingBraceSpaceAfterCheck {
 }
 
 impl Check for ScssAtElseClosingBraceSpaceAfterCheck {
-  /// Scans the SCSS source for `@else` chains and flags a closing brace whose
-  /// following space does not match the option.
-  fn check(&self, _tree: &PostcssTree, ctx: &RuleContext) -> Vec<Diagnostic> {
+  /// Flags an `@else` block whose space before the next `@else` does not
+  /// match the option.
+  fn check(&self, tree: &PostcssTree, ctx: &RuleContext) -> Vec<Diagnostic> {
     if !matches!(ctx.syntax, Syntax::Scss | Syntax::Sass) {
       return vec![];
     }
-
-    let option = self.option;
-    scss_chain_closes(ctx.source, ChainReading::ElseRules, &[ChainHead::ElseIf])
-      .into_iter()
-      .filter(|c| c.followed_by_else)
-      .filter_map(|c| {
-        let message = match option {
-          "always-intermediate" if c.spaces != 1 => {
-            "Expected single space after closing brace of @else if before @else"
-          }
-          "never-intermediate" if c.spaces > 0 => {
-            "Unexpected space after closing brace of @else if before @else"
-          }
-          _ => return None,
-        };
-        Some(Diagnostic::new(NAME, message.to_string()).span(Span::new(c.close, 1)))
-      })
-      .collect()
+    conditional_space_after(
+      tree,
+      ctx.source,
+      Conditional::Else,
+      self.option == "always-intermediate",
+      NAME,
+    )
   }
 }
 
@@ -97,6 +86,60 @@ mod tests {
     let rule = configured(&ScssAtElseClosingBraceSpaceAfter, None);
     let ctx = ctx_with_source("@else if { }@else { }");
     assert!(rule.check_source(&ctx).is_empty());
+  }
+
+  #[test]
+  fn always_wants_exactly_one_space() {
+    let rule = configured(&ScssAtElseClosingBraceSpaceAfter, None);
+    for (source, expected) in [
+      (
+        "@if $a {} @else if $b {}\n@else {}",
+        Some((24, "Expected single space after \"}\" of @else statement")),
+      ),
+      (
+        "@if $a {} @else if $b {}\t@else {}",
+        Some((24, "Expected single space after \"}\" of @else statement")),
+      ),
+      (
+        "@if $a {} @else if $b {}@else {}",
+        Some((24, "Expected single space after \"}\" of @else statement")),
+      ),
+      ("@if $a {} @else if $b {} @else {}", None),
+      ("// @if $a {}@else if $b {}@else {}", None),
+    ] {
+      let reports = rule.check_source(&scss_ctx_with_source(source));
+      let found: Vec<_> = reports
+        .iter()
+        .map(|d| (d.span.offset, d.message.as_str()))
+        .collect();
+      assert_eq!(found, Vec::from_iter(expected), "{source}");
+    }
+  }
+
+  #[test]
+  fn never_wants_no_whitespace() {
+    let rule = configured(
+      &ScssAtElseClosingBraceSpaceAfter,
+      serde_json::json!("never-intermediate"),
+    );
+    for (source, expected) in [
+      (
+        "@if $a {} @else if $b {}\n@else {}",
+        Some((24, "Unexpected space after \"}\" of @else statement")),
+      ),
+      (
+        "@if $a {} @else if $b {} @else {}",
+        Some((24, "Unexpected space after \"}\" of @else statement")),
+      ),
+      ("@if $a {} @else if $b {}@else {}", None),
+    ] {
+      let reports = rule.check_source(&scss_ctx_with_source(source));
+      let found: Vec<_> = reports
+        .iter()
+        .map(|d| (d.span.offset, d.message.as_str()))
+        .collect();
+      assert_eq!(found, Vec::from_iter(expected), "{source}");
+    }
   }
 
   #[test]
