@@ -619,6 +619,7 @@ static KNOWN_PROPERTIES: &[&str] = &[
   "shape-margin",
   "shape-outside",
   "shape-rendering",
+  "size",
   "slider-orientation",
   "snap-height",
   "solid-color",
@@ -794,6 +795,8 @@ static KNOWN_PROPERTIES: &[&str] = &[
 /// that `known-css-properties`, and so Stylelint 16, does not.
 static STYLELINT_17_PROPERTIES: &[&str] = &[
   "align-tracks",
+  "animation-delay-end",
+  "animation-delay-start",
   "animation-range-center",
   "background-position-block",
   "background-position-inline",
@@ -882,8 +885,8 @@ static STYLELINT_17_PROPERTIES: &[&str] = &[
   "event-trigger",
   "event-trigger-name",
   "event-trigger-source",
+  "fit-tolerance",
   "flex-line-count",
-  "flow-tolerance",
   "font-smooth",
   "frame-sizing",
   "image-animation",
@@ -893,6 +896,8 @@ static STYLELINT_17_PROPERTIES: &[&str] = &[
   "justify-tracks",
   "link-parameters",
   "masonry-auto-flow",
+  "max-size",
+  "min-size",
   "overflow-clip-box",
   "path-length",
   "pointer-timeline",
@@ -915,6 +920,7 @@ static STYLELINT_17_PROPERTIES: &[&str] = &[
   "rule-inset-start",
   "rule-overlap",
   "rule-visibility-items",
+  "scroll-axis-lock",
   "shape-padding",
   "text-decoration-inset",
   "text-fit",
@@ -968,7 +974,6 @@ static STYLELINT_16_PROPERTIES: &[&str] = &[
   "page-orientation",
   "prefix",
   "range",
-  "size",
   "size-adjust",
   "src",
   "suffix",
@@ -1011,6 +1016,11 @@ mod tests {
     }
     assert!(is_known_property_for("corner-shape", 17));
     assert!(!is_known_property_for("corner-shape", 16));
+    // Added to, and renamed in, the data Stylelint 17.16.0 reads.
+    for name in ["max-size", "scroll-axis-lock", "fit-tolerance", "size"] {
+      assert!(is_known_property_for(name, 17), "{name}");
+    }
+    assert!(!is_known_property_for("flow-tolerance", 17));
     assert!(is_known_property_for("unicode-range", 16));
     assert!(!is_known_property_for("unicode-range", 17));
   }
