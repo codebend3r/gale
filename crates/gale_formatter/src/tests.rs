@@ -256,7 +256,7 @@ fn factory_colour_switch_only_affects_human_formatters() {
     let out = create_formatter_with_color(name, true).format(&sample_results());
     assert!(out.contains('\x1b'), "{name}");
   }
-  for name in ["json", "compact", "unix", "tap"] {
+  for name in ["json", "compact", "unix", "tap", "github"] {
     let out = create_formatter_with_color(name, true).format(&sample_results());
     assert!(!out.contains('\x1b'), "{name}");
   }
@@ -343,6 +343,63 @@ fn agent_formatter_leaves_out_the_fixable_clause_when_nothing_is_fixable() {
     output.ends_with("1 problem (0 errors, 1 warning)\n"),
     "{output}"
   );
+}
+
+#[test]
+fn github_formatter_prints_one_command_per_problem() {
+  let source = "a { color: #ffffff; }\nb {}\n";
+  let hex = Diagnostic::new("color-hex-length", "Expected \"#ffffff\" to be \"#fff\"")
+    .severity(Severity::Error)
+    .span(Span::new(11, 7));
+  let empty = Diagnostic::new("block-no-empty", "Unexpected empty block")
+    .severity(Severity::Warning)
+    .span(Span::new(24, 2));
+  let results = stylelint_results(&[LintResult::new("/work/a.css", source, vec![hex, empty])]);
+
+  assert_eq!(
+    GithubFormatter.format(&results),
+    "::error file=/work/a.css,line=1,col=12,endLine=1,endColumn=19,title=Gale problem::\
+       Expected \"#ffffff\" to be \"#fff\" (color-hex-length)\n\
+       ::warning file=/work/a.css,line=2,col=3,endLine=2,endColumn=5,title=Gale problem::\
+       Unexpected empty block (block-no-empty)\n"
+  );
+}
+
+#[test]
+fn github_formatter_escapes_what_ends_a_command_or_property() {
+  let results = [StylelintResult {
+    source: "C:\\a,b\\50%.css".to_string(),
+    warnings: vec![StylelintWarning {
+      line: 1,
+      column: 1,
+      rule: "r".to_string(),
+      severity: "error".to_string(),
+      text: "Unexpected \"a,\r\nb:hover\" at 50% (r)".to_string(),
+      ..StylelintWarning::default()
+    }],
+    ..StylelintResult::default()
+  }];
+  // Without an end position, none is made up.
+  assert_eq!(
+    GithubFormatter.format(&results),
+    "::error file=C%3A\\a%2Cb\\50%25.css,line=1,col=1,title=Gale problem::\
+       Unexpected \"a,%0D%0Ab:hover\" at 50%25 (r)\n"
+  );
+}
+
+#[test]
+fn github_formatter_reports_each_invalid_option_once() {
+  assert_eq!(
+    GithubFormatter.format(&results_with_invalid_option()),
+    "::error title=Gale problem::Invalid Option: \
+       Invalid option value \"[\" for rule \"selector-class-pattern\": bad\n"
+  );
+}
+
+#[test]
+fn github_formatter_prints_nothing_for_a_clean_run() {
+  let results = stylelint_results(&[LintResult::new("a.css", "a { color: red; }\n", vec![])]);
+  assert_eq!(GithubFormatter.format(&results), "");
 }
 
 #[test]
