@@ -163,6 +163,11 @@ pub(crate) struct Cli {
   /// Report `/* stylelint-disable */` comments that name no rule
   #[arg(long)]
   pub(crate) report_unscoped_disables: bool,
+
+  /// Behave like this Stylelint version (MAJOR.MINOR.PATCH), not the one
+  /// installed in node_modules
+  #[arg(long, value_name = "VERSION")]
+  pub(crate) stylelint_version: Option<String>,
 }
 
 /// The command line, or `None` when it asked for `--help` or `--version`,

@@ -134,6 +134,7 @@ decision; a ❌ under Stylelint is something Gale adds on top.
 | `--formatter` / `-f` | Pick an output format | ✅ | ✅ |
 | `--custom-formatter` | Load a formatter from a JS module | ❌ | ✅ |
 | `--custom-syntax` | Pick a parser from the command line | ⚠️ Same four syntaxes as the config key; anything else skips every file | ✅ Any PostCSS syntax package |
+| `--stylelint-version` | Pick the Stylelint version whose behaviour is copied, whatever `node_modules` holds | ✅ | ❌ |
 | `--quiet` / `-q` | Only report errors | ✅ | ✅ |
 | `--quiet-deprecation-warnings` | Silence deprecation notices | ✅ Accepted; Gale has none to silence | ✅ |
 | `--max-warnings` | Fail when warnings exceed a threshold | ✅ | ✅ |

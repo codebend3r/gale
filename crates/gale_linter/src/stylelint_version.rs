@@ -1,6 +1,27 @@
 use std::sync::OnceLock;
 
 static STYLELINT_VERSION: OnceLock<Option<(u32, u32, u32)>> = OnceLock::new();
+static PINNED: OnceLock<(u32, u32, u32)> = OnceLock::new();
+
+/// Follow `version` (`MAJOR.MINOR.PATCH`) instead of any installed
+/// Stylelint, for the rest of the process, or `None` when it is not a
+/// version.  Call it before any config is loaded; only the first call counts.
+pub fn pin(version: &str) -> Option<()> {
+  let _ = PINNED.set(parse_exact_version(version)?);
+  Some(())
+}
+
+/// `(major, minor, patch)` from exactly three numbers.
+fn parse_exact_version(version: &str) -> Option<(u32, u32, u32)> {
+  // Digits only: `u32` parsing alone would take a leading `+`.
+  let number = |part: &str| {
+    let digits = part.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then(|| part.parse().ok()).flatten()
+  };
+  let mut parts = version.split('.').map(number);
+  let exact = (parts.next()??, parts.next()??, parts.next()??);
+  parts.next().is_none().then_some(exact)
+}
 
 /// Returns the major version of the locally-installed Stylelint package by
 /// reading `node_modules/stylelint/package.json` from the current working
@@ -33,6 +54,9 @@ pub fn installed_at_least_patch(major: u32, minor: u32, patch: u32) -> bool {
 /// The `(major, minor, patch)` version of the installed Stylelint, found
 /// once per process, or `None` when there is none.
 fn installed_version() -> Option<(u32, u32, u32)> {
+  if let Some(pinned) = PINNED.get() {
+    return Some(*pinned);
+  }
   *STYLELINT_VERSION.get_or_init(detect)
 }
 
@@ -44,8 +68,11 @@ fn detect() -> Option<(u32, u32, u32)> {
 
 /// The `(major, minor, patch)` version of the Stylelint installed in `start`
 /// or the closest of its ancestors that has one, or `None` when there is
-/// none.
+/// none.  A [`pin`]ned version wins over both.
 pub fn installed_version_from(start: &std::path::Path) -> Option<(u32, u32, u32)> {
+  if let Some(pinned) = PINNED.get() {
+    return Some(*pinned);
+  }
   let mut dir = start;
   loop {
     let pkg = dir.join("node_modules/stylelint/package.json");
@@ -81,5 +108,21 @@ mod tests {
     assert_eq!(parse_version("17.0.0-beta.1"), Some((17, 0, 0)));
     assert_eq!(parse_version("13"), Some((13, 0, 0)));
     assert_eq!(parse_version("x.1"), None);
+  }
+
+  #[test]
+  fn a_pin_takes_exactly_three_numbers() {
+    assert_eq!(parse_exact_version("17.16.0"), Some((17, 16, 0)));
+    for version in [
+      "17",
+      "17.16",
+      "17.16.0.1",
+      "17.x.0",
+      "17.0.0-beta.1",
+      "+17.16.0",
+      "",
+    ] {
+      assert_eq!(parse_exact_version(version), None, "{version}");
+    }
   }
 }

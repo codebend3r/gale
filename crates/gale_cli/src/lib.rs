@@ -80,6 +80,9 @@ fn execute() -> Result<i32> {
     return Ok(0);
   };
   init_tracing();
+  if let Some(version) = &cli.stylelint_version {
+    config::pin_stylelint_version(version)?;
+  }
 
   if cli.lsp {
     let rt = tokio::runtime::Runtime::new()?;
