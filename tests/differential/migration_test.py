@@ -186,9 +186,8 @@ def test_migration(
         result["status"] = "CLONE_FAILED"
         return result
 
-    deps_result = install_deps(clone_dir)
-    if deps_result is not True:
-        result["status"] = "INSTALL_SKIPPED" if deps_result == "skip" else "INSTALL_FAILED"
+    if not install_deps(clone_dir):
+        result["status"] = "INSTALL_FAILED"
         return result
 
     # Step 2: Find Stylelint config

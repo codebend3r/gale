@@ -195,11 +195,12 @@ build_gale() {
 # Run benchmarks
 # ---------------------------------------------------------------------------
 
-# Usage: run_benchmark_for_repo <name> <stylelint-bin|""> <cwd> <globs> <paths>
+# Usage: run_benchmark_for_repo <name> <stylelint-bin|""> <cwd> <globs> <paths> <stylelint-args>
 # An empty Stylelint binary means the repo could not be prepared.
 run_benchmark_for_repo() {
-  local name="$1" stylelint_bin="$2" cwd="$3" globs paths
+  local name="$1" stylelint_bin="$2" cwd="$3" globs paths stylelint_args
   read -r -a globs <<< "$4"
+  read -r -a stylelint_args <<< "$6"
   read -r -a paths <<< "$5"
   local clone_dir="$CLONES_DIR/$name"
   local work_dir="$clone_dir${cwd:+/$cwd}"
@@ -229,7 +230,7 @@ run_benchmark_for_repo() {
   gale_cache=$(cache_file "$name" gale)
   local stylelint_status=0 gale_status=0
   run_once "$stylelint_cache" "$check_out" "$check_err" "$work_dir" \
-    "$stylelint_bin" "${globs[@]}" || stylelint_status=$?
+    "$stylelint_bin" ${stylelint_args[@]+"${stylelint_args[@]}"} "${globs[@]}" || stylelint_status=$?
   if ! lint_ok "$stylelint_status"; then
     warn "Stylelint failed on $name (exit $stylelint_status). Not timing this repo:"
     tail -5 "$check_err" | sed 's/^/    /'
@@ -258,7 +259,7 @@ run_benchmark_for_repo() {
   quoted_globs=$(printf " '%s'" "${globs[@]}")
   local stylelint_json="$SCRIPT_DIR/.hyperfine-${name}-stylelint.json"
   local gale_json="$SCRIPT_DIR/.hyperfine-${name}-gale.json"
-  if ! time_linter stylelint "cd $work_dir && $stylelint_bin$quoted_globs" "$stylelint_json" "$stylelint_cache"; then
+  if ! time_linter stylelint "cd $work_dir && $stylelint_bin $6$quoted_globs" "$stylelint_json" "$stylelint_cache"; then
     warn "A timed Stylelint run failed on $name; see $SCRIPT_DIR/.benchmark-stderr.log"
     echo "$name|$file_count|FAIL (timed run)|-|-" >> "$SCRIPT_DIR/.benchmark-results.txt"
     return 0
@@ -289,10 +290,11 @@ run_benchmark_for_repo() {
 # Run parity (differential) test
 # ---------------------------------------------------------------------------
 
-# Usage: run_parity_test <name> <stylelint-bin|""> <cwd> <globs>
+# Usage: run_parity_test <name> <stylelint-bin|""> <cwd> <globs> <stylelint-args>
 run_parity_test() {
-  local name="$1" stylelint_bin="$2" cwd="$3" globs
+  local name="$1" stylelint_bin="$2" cwd="$3" globs stylelint_args
   read -r -a globs <<< "$4"
+  read -r -a stylelint_args <<< "$5"
   local clone_dir="$CLONES_DIR/$name"
   local work_dir="$clone_dir${cwd:+/$cwd}"
 
@@ -311,7 +313,7 @@ run_parity_test() {
 
   local stylelint_status=0 gale_status=0
   run_once "$(cache_file "$name" stylelint)" "$stylelint_tmp" "$stylelint_err" "$work_dir" \
-    "$stylelint_bin" "${globs[@]}" || stylelint_status=$?
+    "$stylelint_bin" ${stylelint_args[@]+"${stylelint_args[@]}"} "${globs[@]}" || stylelint_status=$?
   run_once "$(cache_file "$name" gale)" "$gale_tmp" "$gale_err" "$work_dir" \
     "$GALE_BIN" "${globs[@]}" || gale_status=$?
 
@@ -484,7 +486,7 @@ main() {
     info "Using existing Gale binary"
   fi
 
-  # The requested repos, or all of them: name|cwd|globs|paths per line.
+  # The requested repos, or all of them: name|cwd|globs|paths|stylelint_args per line.
   local listing entry
   listing=$(python3 "$HARNESS" repos ${selected_repos[@]+"${selected_repos[@]}"}) \
     || error "No matching repos found."
@@ -500,20 +502,20 @@ main() {
 
   # Run benchmarks, remembering each repo's Stylelint for the parity tests
   # (empty when the repo could not be cloned or installed).
-  local i name cwd globs paths stylelint_bins=()
+  local i name cwd globs paths stylelint_args stylelint_bins=()
   for i in "${!repos_to_run[@]}"; do
-    IFS='|' read -r name cwd globs paths <<< "${repos_to_run[$i]}"
+    IFS='|' read -r name cwd globs paths stylelint_args <<< "${repos_to_run[$i]}"
     stylelint_bins[i]=$(python3 "$HARNESS" prepare "$name" --clones-dir "$CLONES_DIR") \
       || stylelint_bins[i]=""
-    run_benchmark_for_repo "$name" "${stylelint_bins[$i]}" "$cwd" "$globs" "$paths"
+    run_benchmark_for_repo "$name" "${stylelint_bins[$i]}" "$cwd" "$globs" "$paths" "$stylelint_args"
     echo ""
   done
 
   # Run parity tests
   if [ "$skip_parity" -eq 0 ]; then
     for i in "${!repos_to_run[@]}"; do
-      IFS='|' read -r name cwd globs paths <<< "${repos_to_run[$i]}"
-      run_parity_test "$name" "${stylelint_bins[$i]}" "$cwd" "$globs"
+      IFS='|' read -r name cwd globs paths stylelint_args <<< "${repos_to_run[$i]}"
+      run_parity_test "$name" "${stylelint_bins[$i]}" "$cwd" "$globs" "$stylelint_args"
       echo ""
     done
   fi

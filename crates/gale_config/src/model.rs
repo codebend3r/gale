@@ -65,6 +65,18 @@ pub struct RuleConfig {
   pub options: Option<serde_json::Value>,
 }
 
+/// Matchers for globs a config wrote relative to its own directory, where a
+/// leading `./` adds nothing.  Invalid globs are dropped.
+pub(crate) fn config_globs(patterns: &[String]) -> Vec<GlobMatcher> {
+  patterns
+    .iter()
+    .filter_map(|pattern| {
+      let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
+      Glob::new(pattern).ok().map(|glob| glob.compile_matcher())
+    })
+    .collect()
+}
+
 /// A resolved override entry: a set of glob patterns and the rules to apply
 /// when a file matches any of them.
 #[derive(Debug, Clone)]
@@ -91,14 +103,8 @@ impl ResolvedOverride {
     rules: HashMap<String, RuleConfig>,
     custom_syntax: Option<String>,
   ) -> Self {
-    let matchers = file_patterns
-      .iter()
-      .filter_map(|pat| Glob::new(pat).ok().map(|g| g.compile_matcher()))
-      .collect();
-    let exclude_matchers = ignore_patterns
-      .iter()
-      .filter_map(|pat| Glob::new(pat).ok().map(|g| g.compile_matcher()))
-      .collect();
+    let matchers = config_globs(&file_patterns);
+    let exclude_matchers = config_globs(&ignore_patterns);
     Self {
       file_patterns,
       matchers,
@@ -413,6 +419,19 @@ mod tests {
     assert!(ov.matches("main.scss"));
     assert!(ov.matches("main.less"));
     assert!(!ov.matches("main.css"));
+  }
+
+  #[test]
+  fn resolved_override_ignores_a_leading_dot_slash() {
+    let ov = ResolvedOverride::new(
+      vec!["./src/**/*.scss".to_string()],
+      vec!["./src/vendor/*.scss".to_string()],
+      HashMap::new(),
+      None,
+    );
+    assert!(ov.matches("src/utils/theme.scss"));
+    assert!(!ov.matches("src/vendor/theme.scss"));
+    assert!(!ov.matches("lib/theme.scss"));
   }
 
   #[test]

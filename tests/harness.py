@@ -169,56 +169,20 @@ def _put_bun_shims_on_path():
         os.environ["PATH"] = bun_bin + os.pathsep + path
 
 
-def _get_current_node_version() -> str:
-    """Return the current Node.js version string (e.g., '22.21.1')."""
-    result = run_cmd(["node", "--version"], timeout=10)
-    return result.stdout.strip().lstrip("v")
-
-
-def _check_node_version(install_dir: Path) -> tuple[bool, str | None]:
-    """Check if the repo requires a Node version we don't have.
-
-    Returns (ok, required_version). If ok is False, required_version is the
-    version the repo needs.
-    """
-    nvmrc = install_dir / ".nvmrc"
-    node_version_file = install_dir / ".node-version"
-
-    required = None
-    if nvmrc.exists():
-        required = nvmrc.read_text().strip().lstrip("v")
-    elif node_version_file.exists():
-        required = node_version_file.read_text().strip().lstrip("v")
-
-    if not required:
-        return True, None
-
-    current = _get_current_node_version()
-
-    # Compare major.minor.patch — require exact match or current >= required
-    try:
-        req_parts = [int(x) for x in required.split(".")]
-        cur_parts = [int(x) for x in current.split(".")]
-        if cur_parts >= req_parts:
-            return True, None
-        return False, required
-    except ValueError:
-        # Can't parse, assume it's fine
-        return True, None
-
-
 def install_deps(
     clone_dir: Path,
     work_dir: Path | None = None,
     search_paths: list[str] | None = None,
-) -> bool | str:
+) -> bool:
     """Install npm dependencies (needed for Stylelint and its plugins).
 
     Installs from the nearest package.json at or above work_dir (the clone
     root by default), or failing that, in the first search path that has one.
 
-    Returns True on success, False on hard failure, or "skip" if the repo
-    should be skipped (e.g., wrong Node version).
+    A repo's .nvmrc is not checked: it pins the version its developers use, not
+    the oldest one that works.
+
+    Returns whether the install succeeded.
     """
     # Monorepos: package.json may live below the clone root.
     install_dir = find_up(work_dir or clone_dir, clone_dir, "package.json")
@@ -235,15 +199,6 @@ def install_deps(
     if (install_dir / "node_modules").exists():
         print("  [skip] node_modules already exists")
         return True
-
-    # Check Node.js version requirement before attempting install.
-    # Check both the clone root and install dir (for monorepos).
-    for check_dir in dict.fromkeys([clone_dir, install_dir]):
-        ok, required_version = _check_node_version(check_dir)
-        if not ok:
-            current = _get_current_node_version()
-            print(f"  [skip] requires Node {required_version} (current: {current})")
-            return "skip"
 
     pm = detect_package_manager(install_dir)
     print(f"  [install] Installing dependencies with {pm}...")
@@ -479,7 +434,7 @@ def _repo_config(name: str) -> dict:
 
 
 def cmd_repos(args) -> int:
-    """Print name|cwd|globs|paths per repo, its globs and paths space-separated."""
+    """Print name|cwd|globs|paths|stylelint_args per repo, its lists space-separated."""
     repos = {r["name"]: r for r in load_repos() if not r.get("skip")}
     unknown = [n for n in args.names if n not in repos]
     if unknown:
@@ -487,7 +442,10 @@ def cmd_repos(args) -> int:
         return 1
     for name in args.names or repos:
         repo = repos[name]
-        print("|".join([name, repo.get("cwd", ""), " ".join(repo_globs(repo)), " ".join(repo["paths"])]))
+        print("|".join([
+            name, repo.get("cwd", ""), " ".join(repo_globs(repo)), " ".join(repo["paths"]),
+            " ".join(repo.get("stylelint_args", [])),
+        ]))
     return 0
 
 
@@ -500,7 +458,7 @@ def cmd_prepare(args) -> int:
     with contextlib.redirect_stdout(sys.stderr):
         if not clone_repo(repo["repo"], repo["branch"], clone_dir):
             return 1
-        if install_deps(clone_dir, work_dir=work_dir, search_paths=repo["paths"]) is not True:
+        if not install_deps(clone_dir, work_dir=work_dir, search_paths=repo["paths"]):
             return 1
         stylelint_bin = find_stylelint_bin(work_dir, clone_dir, repo["paths"])
         if stylelint_bin is None:

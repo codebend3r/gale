@@ -218,19 +218,23 @@ jobs:
           git commit -m "GL: Update compatibility matrix" -m "- Regenerate from the weekly parity run"
           git push --force origin "$BRANCH"
 
+          # Written on every run, so an updated pull request links the run its
+          # numbers came from rather than the one that opened it.
+          {
+            echo '## Issue'
+            echo '- `COMPATIBILITY.md` no longer matches the latest weekly parity run'
+            echo
+            echo '## Why'
+            echo '- `main` takes changes only through a pull request, so the workflow cannot push the matrix itself'
+            echo
+            echo '## Changes'
+            echo "- Regenerate the matrix from $RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+          TITLE="GL: Update compatibility matrix"
           if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
-            {
-              echo '## Issue'
-              echo '- `COMPATIBILITY.md` no longer matches the latest weekly parity run'
-              echo
-              echo '## Why'
-              echo '- `main` takes changes only through a pull request, so the workflow cannot push the matrix itself'
-              echo
-              echo '## Changes'
-              echo "- Regenerate the matrix from $RUN_URL"
-            } > "$RUNNER_TEMP/body.md"
-            gh pr create --base main --head "$BRANCH" \
-              --title "GL: Update compatibility matrix" --body-file "$RUNNER_TEMP/body.md"
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr edit "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
           fi
 
           # A push made with the workflow token starts no pull_request run, so

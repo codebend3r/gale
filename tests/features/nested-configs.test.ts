@@ -38,6 +38,22 @@ describe("a file under a nested config", () => {
     ]);
   });
 
+  test("matches that config's overrides written with a leading ./", () => {
+    const project = makeProject({
+      "pkg/.stylelintrc.json": config(
+        { "color-named": "never" },
+        { overrides: [{ files: ["./src/theme.css"], rules: { "color-named": null } }] },
+      ),
+      "pkg/src/theme.css": "a { color: red; }\n",
+      "pkg/src/other.css": "a { color: red; }\n",
+    });
+    const sources = runGaleJson(["pkg"], { cwd: project.dir })
+      .json()
+      .filter((r) => r.warnings.length > 0)
+      .map((r) => relativeSource(project.dir, r.source));
+    expect(sources).toEqual(["pkg/src/other.css"]);
+  });
+
   test("is ignored by that config's ignoreFiles, relative to it", () => {
     const project = makeProject({
       ".stylelintrc.json": config({ "block-no-empty": true }),

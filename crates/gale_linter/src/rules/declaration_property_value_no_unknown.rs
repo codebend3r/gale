@@ -7,6 +7,7 @@ use crate::lint_env::LintEnv;
 use crate::list_rules::{Entries, KeyedList, keyed_option};
 use crate::options::{Accept, InvalidOption, Setting, is_object_of_strings};
 use crate::rule::{Check, RuleContext, declare_rule};
+use crate::standard_syntax::{is_standard_syntax_property, is_standard_syntax_value};
 
 const NAME: &str = "declaration-property-value-no-unknown";
 
@@ -18,6 +19,7 @@ declare_rule! {
   /// validation for:
   /// - Values containing `var()`, `env()`, or other function calls
   /// - Custom properties (`--*`)
+  /// - Preprocessor syntax (`$variable`, `@variable`, interpolation, Sass nested properties)
   /// - Values with CSS-wide keywords (`inherit`, `initial`, `unset`, `revert`, `revert-layer`)
   ///
   /// Equivalent to Stylelint's `declaration-property-value-no-unknown` rule.
@@ -115,6 +117,12 @@ impl Check for DeclarationPropertyValueNoUnknownCheck {
   fn check(&self, tree: &PostcssTree, _ctx: &RuleContext) -> Vec<Diagnostic> {
     let mut all_diags = Vec::new();
     for decl in tree.walk_decls() {
+      if !decl.is_standard_syntax()
+        || !is_standard_syntax_property(decl.prop())
+        || !is_standard_syntax_value(decl.value().trim())
+      {
+        continue;
+      }
       if self.is_ignored(decl.prop(), decl.value().trim()) {
         continue;
       }
@@ -268,7 +276,9 @@ fn is_lowercase_css_wide_keyword(value: &str) -> bool {
 mod tests {
   use super::*;
 
-  use crate::testing::{CheckSource, configured, ctx_with_source, invalid_options};
+  use crate::testing::{
+    CheckSource, configured, ctx_with_source, invalid_options, scss_ctx_with_source,
+  };
 
   fn decl(property: &str, value: &str) -> String {
     format!("a {{ {property}: {value}; }}")
@@ -396,6 +406,24 @@ mod tests {
     let rule = configured(&DeclarationPropertyValueNoUnknown, None);
     let d = rule.check_source(&ctx_with_source(&decl("--my-prop", "anything")));
     assert!(d.is_empty());
+  }
+
+  #[test]
+  fn skips_preprocessor_syntax() {
+    let rule = configured(&DeclarationPropertyValueNoUnknown, None);
+    // primer/css: utilities generated from a map of values.
+    for source in [
+      "@each $p in $list { .p-#{$p} { position: $p !important; } }",
+      "a { display: $display; }",
+      "a { display: map.$display; }",
+      "a { float: #{$side}; }",
+      "a { #{$prop}: banana; }",
+    ] {
+      let d = rule.check_source(&scss_ctx_with_source(source));
+      assert!(d.is_empty(), "{source}");
+    }
+    let d = rule.check_source(&scss_ctx_with_source("a { position: floating; }"));
+    assert_eq!(d.len(), 1);
   }
 
   #[test]

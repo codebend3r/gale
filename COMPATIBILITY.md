@@ -1,18 +1,15 @@
 # Compatibility Matrix
 
-Last updated: 2026-10-19
+Last updated: 2026-12-30
 
 Gale is tested weekly against popular open-source repositories that use Stylelint.
 Both tools run on the same files with the same config. Results are compared automatically.
 
 | Repository | Stars | Files | Pass | FP | FN | Speedup |
 |------------|-------|-------|------|----|----|---------|
-| [twbs/bootstrap](https://github.com/twbs/bootstrap) | 168K | 102/117 | 87% | 77 | 0 | 60.2x |
-| [grafana/grafana](https://github.com/grafana/grafana) | 62K | — | **run failed** | — | — | — |
-| [wordpress/gutenberg](https://github.com/wordpress/gutenberg) | 10K | 611/613 | 100% | 9 | 0 | 23.4x |
-| [primer/css](https://github.com/primer/css) | 12K | 111/113 | 98% | 3 | 3 | 13.7x |
-
-> **1 run(s) did not complete** and are shown as `run failed`: grafana/grafana. A failed run is not evidence of parity — check the workflow logs.
+| [twbs/bootstrap](https://github.com/twbs/bootstrap) | 168K | 111/118 | 94% | 46 | 0 | 14.4x |
+| [wordpress/gutenberg](https://github.com/wordpress/gutenberg) | 10K | 570/631 | 90% | 97 | 0 | 17.0x |
+| [primer/css](https://github.com/primer/css) | 12K | 111/113 | 98% | 3 | 3 | 4.6x |
 
 ### Legend
 
