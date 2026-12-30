@@ -294,8 +294,8 @@ fn is_postcss_html(custom_syntax: &str) -> bool {
 /// `customSyntax` gale cannot parse, when the file is to be skipped.
 ///
 /// A forced syntax (`--custom-syntax`) applies to every file and picks the
-/// parser directly.  The config's own `customSyntax` only decides whether a
-/// file is skipped: supported values still parse by file extension.
+/// parser directly.  The config's own `customSyntax` does the same, as it does
+/// in Stylelint: `postcss-scss` parses a `.css` file as SCSS.
 /// `postcss-html` parses by extension too: an HTML-like file is read for its
 /// style blocks whatever the syntax says, and other files are style sheets.
 fn syntax_for_file(
@@ -312,9 +312,8 @@ fn syntax_for_file(
 
   if let Some(name) = custom_syntax
     && !is_postcss_html(name)
-    && syntax_for_custom_syntax(name).is_none()
   {
-    return Err(name.to_string());
+    return syntax_for_custom_syntax(name).ok_or_else(|| name.to_string());
   }
 
   Ok(detect_syntax(file_path))
@@ -584,16 +583,18 @@ mod tests {
   }
 
   #[test]
-  fn a_supported_config_syntax_keeps_extension_detection() {
-    // A supported config `customSyntax` decides only that the file is not
-    // skipped; the parser still comes from the extension.
-    let config = GaleConfig {
-      custom_syntax: Some("postcss-scss".to_string()),
-      ..Default::default()
-    };
-    assert_eq!(
-      syntax_for_file(None, config.custom_syntax.as_deref(), "a.css"),
-      Ok(Syntax::Css)
-    );
+  fn the_config_syntax_parses_every_file() {
+    for (name, file, syntax) in [
+      ("postcss-scss", "a.css", Syntax::Scss),
+      ("postcss-less", "a.css", Syntax::Less),
+      ("postcss-sass", "a.css", Syntax::Sass),
+      ("postcss", "a.scss", Syntax::Css),
+    ] {
+      assert_eq!(
+        syntax_for_file(None, Some(name), file),
+        Ok(syntax),
+        "{name}"
+      );
+    }
   }
 }

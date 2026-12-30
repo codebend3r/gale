@@ -171,6 +171,32 @@ describe("--custom-syntax", () => {
   });
 });
 
+describe("customSyntax in the config", () => {
+  const rules = { "block-no-empty": true, "no-invalid-double-slash-comments": true };
+  // `//` is a comment in SCSS, and invalid in CSS.
+  const source = "a {\n  // c\n  b: c;\n}\n";
+
+  test.each([
+    ["at the top level", { customSyntax: "postcss-scss" }],
+    ["in an override", { overrides: [{ files: ["*.css"], customSyntax: "postcss-scss" }] }],
+  ])("parses a .css file as SCSS %s", (_, extra) => {
+    const project = makeProject({ ".stylelintrc.json": config(rules, extra), "a.css": source });
+
+    expect(runGaleJson(["a.css"], { cwd: project.dir }).warnings()).toEqual([]);
+  });
+
+  test("of postcss parses a .scss file as CSS", () => {
+    const project = makeProject({
+      ".stylelintrc.json": config(rules, { customSyntax: "postcss" }),
+      "a.scss": source,
+    });
+
+    const warnings = runGaleJson(["a.scss"], { cwd: project.dir }).warnings();
+
+    expect(warnings.map((w) => w.rule)).toEqual(["no-invalid-double-slash-comments"]);
+  });
+});
+
 describe("--output-file", () => {
   test("writes the report to the given path", () => {
     const project = makeProject({ ".stylelintrc.json": config(RULES), "a.css": EMPTY_BLOCK });

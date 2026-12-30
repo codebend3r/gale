@@ -290,9 +290,7 @@ impl GaleConfig {
         found.ignored |= (relative.0 || given.0) && (relative.1 || given.1);
         if matches {
           found.indices.push(index);
-          if found.custom_syntax.is_none() {
-            found.custom_syntax = ov.custom_syntax.as_deref();
-          }
+          found.custom_syntax = ov.custom_syntax.as_deref().or(found.custom_syntax);
         }
       }
     }
@@ -331,8 +329,8 @@ impl GaleConfig {
 
   /// The `customSyntax` that applies to `file_path`, if the config names one.
   ///
-  /// The first override whose globs match the file wins; otherwise the
-  /// top-level `customSyntax` applies.  Whether Gale can actually parse the
+  /// The last override that matches the file and names one wins, as in
+  /// Stylelint; otherwise the top-level `customSyntax` applies.  Whether Gale can actually parse the
   /// named syntax is the caller's decision.
   pub fn custom_syntax_for_file(&self, file_path: &str) -> Option<&str> {
     self.overrides_for_file(file_path).custom_syntax
@@ -349,7 +347,7 @@ pub(crate) struct OverrideMatches<'c> {
   /// same override's `ignoreFiles`.  Stylelint treats such files as fully
   /// ignored (`"ignored": true`): no linting at all.
   pub ignored: bool,
-  /// The `customSyntax` of the first applying override that names one,
+  /// The `customSyntax` of the last applying override that names one,
   /// else the config's top-level one.
   pub custom_syntax: Option<&'c str>,
 }
@@ -432,6 +430,28 @@ mod tests {
     );
     // A file the override's globs don't match has no customSyntax.
     assert_eq!(config.custom_syntax_for_file("src/main.scss"), None);
+  }
+
+  #[test]
+  fn the_last_matching_override_with_a_custom_syntax_wins() {
+    let syntax = |files: &str, custom_syntax: Option<&str>| {
+      ResolvedOverride::new(
+        vec![files.to_string()],
+        vec![],
+        HashMap::new(),
+        custom_syntax.map(str::to_string),
+      )
+    };
+    let config = GaleConfig {
+      overrides: vec![
+        syntax("*.css", Some("postcss-scss")),
+        syntax("*.css", Some("postcss")),
+        syntax("*.css", None),
+        syntax("*.less", Some("postcss-less")),
+      ],
+      ..GaleConfig::default()
+    };
+    assert_eq!(config.custom_syntax_for_file("a.css"), Some("postcss"));
   }
 
   #[test]
