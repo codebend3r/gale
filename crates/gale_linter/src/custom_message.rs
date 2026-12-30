@@ -22,6 +22,17 @@ const PARAMETER: &str = "${name}";
 /// Replace `diag`'s message with the custom `message`, filled in from its
 /// message arguments.
 pub fn apply(diag: &mut Diagnostic, message: &str) {
+  if !diag.message_placeholders.is_empty() {
+    // The plugin words the message itself, so it gets the rule's name in
+    // every Stylelint.  Like JavaScript's `replace`, only the first of each.
+    diag.message = diag
+      .message_placeholders
+      .iter()
+      .fold(message.to_string(), |message, (name, text)| {
+        message.replacen(name, text, 1)
+      });
+    return;
+  }
   diag.message = render(message, &diag.message_args);
   diag.bare_message = !appends_rule_name_to_custom_messages();
 }

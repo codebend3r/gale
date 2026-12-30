@@ -124,6 +124,7 @@ pub mod property_no_vendor_prefix;
 pub mod rule_empty_line_before;
 pub mod rule_nesting_at_rule_required_list;
 pub mod rule_selector_property_disallowed_list;
+pub mod scale_unlimited_declaration_strict_value;
 pub mod selector_anb_no_unmatchable;
 pub mod selector_attribute_name_disallowed_list;
 pub mod selector_attribute_operator_allowed_list;
@@ -424,6 +425,7 @@ rules! {
   rule_empty_line_before::RuleEmptyLineBefore [Standard],
   rule_nesting_at_rule_required_list::RuleNestingAtRuleRequiredList,
   rule_selector_property_disallowed_list::RuleSelectorPropertyDisallowedList,
+  scale_unlimited_declaration_strict_value::ScaleUnlimitedDeclarationStrictValue,
   selector_anb_no_unmatchable::SelectorAnbNoUnmatchable [Recommended],
   selector_attribute_name_disallowed_list::SelectorAttributeNameDisallowedList,
   selector_attribute_operator_allowed_list::SelectorAttributeOperatorAllowedList,

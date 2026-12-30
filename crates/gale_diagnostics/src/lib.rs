@@ -271,6 +271,10 @@ pub struct Diagnostic {
   /// `message` option is filled in from these.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub message_args: Vec<String>,
+  /// The placeholders a plugin rule fills in a custom `message` itself, such
+  /// as `${value}`, each with its text.  They replace `message_args`.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub message_placeholders: Vec<(String, String)>,
   /// Supporting locations, relocated alongside the primary span.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub related: Vec<RelatedLocation>,
@@ -389,6 +393,7 @@ impl Diagnostic {
       fix: None,
       url: None,
       message_args: Vec::new(),
+      message_placeholders: Vec::new(),
       related: Vec::new(),
       bare_message: false,
     }
@@ -402,6 +407,16 @@ impl Diagnostic {
     S: Into<String>,
   {
     self.message_args = args.into_iter().map(Into::into).collect();
+    self
+  }
+
+  /// Set the placeholders the rule fills in a custom `message` itself (see
+  /// [`Diagnostic::message_placeholders`]).
+  pub fn message_placeholders(mut self, placeholders: &[(&str, &str)]) -> Self {
+    self.message_placeholders = placeholders
+      .iter()
+      .map(|(name, text)| (name.to_string(), text.to_string()))
+      .collect();
     self
   }
 
