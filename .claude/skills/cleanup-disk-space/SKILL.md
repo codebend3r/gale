@@ -45,6 +45,10 @@ the benchmark and differential harnesses clone whole repos with their `node_modu
 | `target/release` | never | The benchmarks and feature tests run its `gale` binary |
 | `node_modules` | never | Small, and the git hooks need lefthook from it |
 
+The "never" rows hold even for "delete everything that isn't source". Say they were kept.
+
+The script does not look at gitignored files inside a clone, so those go with it.
+
 ## Before the next benchmark
 
 - `benchmark.sh` uses `tests/differential/.clones` whenever that directory exists, even
@@ -59,7 +63,7 @@ the benchmark and differential harnesses clone whole repos with their `node_modu
   file can be hand-written and exist nowhere else. Delete the clone only once the user
   says so or the work has been moved out.
 - **A clone with thousands of `D` entries:** usually an interrupted checkout. Say so, and
-  leave the decision to the user.
+  leave the decision to the user. While it stays, later runs reuse the broken checkout.
 - **"In use right now":** a build or benchmark is running. Wait for it. Do not kill it.
 
 ## Do not use instead
