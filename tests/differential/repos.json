@@ -4,10 +4,10 @@
     "repo": "grafana/grafana",
     "branch": "main",
     "stars": "62K",
-    "weekly": true,
     "paths": ["public"],
     "globs": ["public/**/*.{css,scss}"],
-    "notes": "Simple config, extends stylelint-config-sass-guidelines."
+    "skip": true,
+    "notes": "No longer uses Stylelint: main has neither the dependency nor a config."
   },
   {
     "name": "bootstrap",
@@ -27,6 +27,7 @@
     "weekly": true,
     "paths": ["packages"],
     "globs": ["packages/**/*.scss"],
+    "stylelint_args": ["--suppress-location=tools/stylelint/stylelint-suppressions.json"],
     "notes": "WordPress editor. Extends stylelint-config-recommended + scss."
   },
   {

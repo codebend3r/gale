@@ -47,6 +47,7 @@ The repos are defined in `repos.json`, the one corpus shared with
 | `branch` | Branch to clone |
 | `paths` | Directories to search for CSS files |
 | `globs` | Globs both linters are given (default: `{path}/**/*.{css,scss,less}` per path) |
+| `stylelint_args` | Optional flags the repo's own lint script passes to Stylelint |
 | `cwd` | Optional directory, below the clone root, that both linters run from |
 | `skip` | Leave the repo out of every run |
 | `expected_diffs` | Optional `{file, line, column, rule}` diffs excluded from the parity count |
@@ -58,7 +59,7 @@ Current repos:
 
 | Name | Repo | Why |
 |------|------|-----|
-| grafana | grafana/grafana | Simple config, mostly disabled rules |
+| grafana | grafana/grafana | Skipped: no longer uses Stylelint |
 | bootstrap | twbs/bootstrap | Industry standard, mature SCSS config |
 | gutenberg | wordpress/gutenberg | Mix of legacy and modern CSS |
 | material-ui | mui/material-ui | Pure CSS, config in external package |

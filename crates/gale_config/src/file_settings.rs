@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 use gale_css_parser::{Syntax, detect_syntax};
 use gale_linter::RuleSet;
-use globset::{Glob, GlobMatcher};
+use globset::GlobMatcher;
 
 use crate::discovery::load_config;
-use crate::model::GaleConfig;
+use crate::model::{GaleConfig, config_globs};
 use crate::resolver::ConfigResolver;
 use crate::rule_set::{RunSettings, WithoutConfig};
 
@@ -79,16 +79,7 @@ struct LoadedConfig {
 impl LoadedConfig {
   /// `config`, ready to answer for files.
   fn new(config: GaleConfig) -> Self {
-    // Patterns are written relative to the config's directory; a leading
-    // `./` adds nothing to that.
-    let ignore_files = config
-      .ignore_patterns
-      .iter()
-      .filter_map(|pattern| {
-        let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
-        Glob::new(pattern).ok().map(|glob| glob.compile_matcher())
-      })
-      .collect();
+    let ignore_files = config_globs(&config.ignore_patterns);
     Self {
       config: Arc::new(config),
       ignore_files,

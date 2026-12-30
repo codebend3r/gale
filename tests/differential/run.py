@@ -72,11 +72,14 @@ def find_css_files(clone_dir: Path, search_paths: list[str], css_only: bool = Fa
 
 def run_stylelint(
     work_dir: Path, clone_dir: Path, globs: list[str], search_paths: list[str] | None = None,
+    extra_args: list[str] | None = None,
 ) -> list[dict] | None:
     """Run Stylelint on glob patterns and return parsed JSON output.
 
     This mirrors how a real user would run Stylelint:
       bunx stylelint 'src/**/*.scss' --formatter json
+
+    extra_args are the flags the repo's own lint script passes.
     """
     stylelint_bin = find_stylelint_bin(work_dir, clone_dir, search_paths)
     if stylelint_bin is None:
@@ -84,7 +87,7 @@ def run_stylelint(
         return None
 
     # Pass globs directly — let Stylelint discover files like a real user would.
-    cmd = [str(stylelint_bin), "--formatter", "json", "--no-color"] + globs
+    cmd = [str(stylelint_bin), "--formatter", "json", "--no-color", *(extra_args or []), *globs]
     timeout = 600
     result = run_cmd(cmd, cwd=str(work_dir), timeout=timeout)
 
@@ -304,9 +307,6 @@ def process_repo(
         return None
 
     deps_result = install_deps(clone_dir, work_dir=work_dir, search_paths=search_paths)
-    if deps_result == "skip":
-        print(f"  [skip] {name}: skipped due to environment requirements")
-        return None
     if not deps_result:
         print(f"  [warn] Continuing without deps (Stylelint may not work)")
 
@@ -321,7 +321,10 @@ def process_repo(
     print(f"  [lint] Running Stylelint...")
     t0 = time.time()
     try:
-        stylelint_results = run_stylelint(work_dir, clone_dir, globs, search_paths=search_paths)
+        stylelint_results = run_stylelint(
+            work_dir, clone_dir, globs, search_paths=search_paths,
+            extra_args=repo_config.get("stylelint_args"),
+        )
     except subprocess.TimeoutExpired:
         stylelint_time = time.time() - t0
         print(f"  [warn] Stylelint timed out after {stylelint_time:.0f}s, skipping repo")
