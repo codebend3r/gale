@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use gale_css_parser::Syntax;
-use gale_css_parser::postcss_tree::PostcssTree;
+use gale_css_parser::postcss_tree::{DeclRef, PostcssTree};
+use gale_css_parser::value_parser;
 use gale_diagnostics::{Diagnostic, Edit, Fix, Span};
 
-use crate::chars::is_word_or_hyphen_byte;
 use crate::lint_env::LintEnv;
 use crate::options::{InvalidOption, Setting};
 use crate::rule::{Check, RuleContext, declare_rule};
@@ -40,253 +40,135 @@ impl ScssNoGlobalFunctionNamesCheck {
   }
 }
 
+/// A deprecated global function: its name, the module that replaces it, and
+/// the replacement in that module.  A replacement that takes different
+/// arguments is written with them.
+type DeprecatedGlobal = (&'static str, &'static str, &'static str);
+
+/// The functions stylelint-scss's `no-global-function-names` reports.
+const DEPRECATED_GLOBALS: &[DeprecatedGlobal] = &[
+  ("abs", "math", "abs"),
+  ("adjust-color", "color", "adjust"),
+  ("adjust-hue", "color", "adjust($color, $hue: $amount)"),
+  ("append", "list", "append"),
+  ("blue", "color", "blue"),
+  ("call", "meta", "call"),
+  ("ceil", "math", "ceil"),
+  ("change-color", "color", "change"),
+  ("comparable", "math", "compatible"),
+  ("complement", "color", "complement"),
+  ("content-exists", "meta", "content-exists"),
+  ("darken", "color", "adjust($color, $lightness: -$amount)"),
+  (
+    "desaturate",
+    "color",
+    "adjust($color, $saturation: -$amount)",
+  ),
+  ("feature-exists", "meta", "feature-exists"),
+  ("floor", "math", "floor"),
+  ("function-exists", "meta", "function-exists"),
+  ("get-function", "meta", "get-function"),
+  ("global-variable-exists", "meta", "global-variable-exists"),
+  ("green", "color", "green"),
+  ("hue", "color", "hue"),
+  ("ie-hex-str", "color", "ie-hex-str"),
+  ("index", "list", "index"),
+  ("inspect", "meta", "inspect"),
+  ("is-superselector", "selector", "is-superselector"),
+  ("join", "list", "join"),
+  ("keywords", "meta", "keywords"),
+  ("length", "list", "length"),
+  ("lighten", "color", "adjust($color, $lightness: $amount)"),
+  ("lightness", "color", "lightness"),
+  ("list-separator", "list", "separator"),
+  ("map-get", "map", "get"),
+  ("map-has-key", "map", "has-key"),
+  ("map-keys", "map", "keys"),
+  ("map-merge", "map", "merge"),
+  ("map-remove", "map", "remove"),
+  ("map-values", "map", "values"),
+  ("mix", "color", "mix"),
+  ("mixin-exists", "meta", "mixin-exists"),
+  ("nth", "list", "nth"),
+  ("opacify", "color", "adjust($color, $alpha: -$amount)"),
+  ("percentage", "math", "percentage"),
+  ("quote", "string", "quote"),
+  ("random", "math", "random"),
+  ("red", "color", "red"),
+  ("saturation", "color", "saturation"),
+  ("scale-color", "color", "scale"),
+  ("selector-append", "selector", "append"),
+  ("selector-extend", "selector", "extend"),
+  ("selector-nest", "selector", "nest"),
+  ("selector-parse", "selector", "parse"),
+  ("selector-replace", "selector", "replace"),
+  ("selector-unify", "selector", "unify"),
+  ("set-nth", "list", "set-nth"),
+  ("simple-selectors", "selector", "simple-selectors"),
+  ("str-index", "string", "index"),
+  ("str-insert", "string", "insert"),
+  ("str-length", "string", "length"),
+  ("str-slice", "string", "slice"),
+  ("to-lower-case", "string", "to-lower-case"),
+  ("to-upper-case", "string", "to-upper-case"),
+  (
+    "transparentize",
+    "color",
+    "adjust($color, $alpha: -$amount)",
+  ),
+  ("type-of", "meta", "type-of"),
+  ("unique-id", "string", "unique-id"),
+  ("unit", "math", "unit"),
+  ("unitless", "math", "is-unitless"),
+  ("unquote", "string", "unquote"),
+  ("variable-exists", "meta", "variable-exists"),
+  ("zip", "list", "zip"),
+];
+
 /// Returns the Stylelint-compatible message for a deprecated global function.
 /// Matches the exact format produced by stylelint-scss no-global-function-names.
-fn function_message(name: &str) -> &'static str {
-  match name {
-    // rule_mapping entries: have specific argument transformations
-    "darken" => {
-      "Expected color.adjust($color, $lightness: -$amount) instead of darken($color, $amount)"
-    }
-    "lighten" => {
-      "Expected color.adjust($color, $lightness: $amount) instead of lighten($color, $amount)"
-    }
-    "adjust-hue" => {
-      "Expected color.adjust($color, $hue: $amount) instead of adjust-hue($color, $amount)"
-    }
-    "desaturate" => {
-      "Expected color.adjust($color, $saturation: -$amount) instead of desaturate($color, $amount)"
-    }
-    "opacify" => {
-      "Expected color.adjust($color, $alpha: -$amount) instead of opacify($color, $amount)"
-    }
-    "saturate" => {
-      "Expected color.adjust($color, $saturation: $amount) instead of saturate($color, $amount)"
-    }
-    "transparentize" => {
-      "Expected color.adjust($color, $alpha: -$amount) instead of transparentize($color, $amount)"
-    }
-    // new_rule_names entries (no rule_mapping): Expected module.new_name instead of name
-    "adjust-color" => "Expected color.adjust instead of adjust-color",
-    "scale-color" => "Expected color.scale instead of scale-color",
-    "change-color" => "Expected color.change instead of change-color",
-    "map-get" => "Expected map.get instead of map-get",
-    "map-merge" => "Expected map.merge instead of map-merge",
-    "map-remove" => "Expected map.remove instead of map-remove",
-    "map-keys" => "Expected map.keys instead of map-keys",
-    "map-values" => "Expected map.values instead of map-values",
-    "map-has-key" => "Expected map.has-key instead of map-has-key",
-    "str-length" => "Expected string.length instead of str-length",
-    "str-insert" => "Expected string.insert instead of str-insert",
-    "str-index" => "Expected string.index instead of str-index",
-    "str-slice" => "Expected string.slice instead of str-slice",
-    "unitless" => "Expected math.is-unitless instead of unitless",
-    "comparable" => "Expected math.compatible instead of comparable",
-    "list-separator" => "Expected list.separator instead of list-separator",
-    "selector-nest" => "Expected selector.nest instead of selector-nest",
-    "selector-append" => "Expected selector.append instead of selector-append",
-    "selector-replace" => "Expected selector.replace instead of selector-replace",
-    "selector-unify" => "Expected selector.unify instead of selector-unify",
-    "selector-parse" => "Expected selector.parse instead of selector-parse",
-    "selector-extend" => "Expected selector.extend instead of selector-extend",
-    "is-superselector" => "Expected selector.is-superselector instead of is-superselector",
-    // Remaining: Expected module.name instead of name
-    "red" => "Expected color.red instead of red",
-    "blue" => "Expected color.blue instead of blue",
-    "green" => "Expected color.green instead of green",
-    "mix" => "Expected color.mix instead of mix",
-    "hue" => "Expected color.hue instead of hue",
-    "saturation" => "Expected color.saturation instead of saturation",
-    "lightness" => "Expected color.lightness instead of lightness",
-    "complement" => "Expected color.complement instead of complement",
-    "ie-hex-str" => "Expected color.ie-hex-str instead of ie-hex-str",
-    "unquote" => "Expected string.unquote instead of unquote",
-    "quote" => "Expected string.quote instead of quote",
-    "to-upper-case" => "Expected string.to-upper-case instead of to-upper-case",
-    "to-lower-case" => "Expected string.to-lower-case instead of to-lower-case",
-    "unique-id" => "Expected string.unique-id instead of unique-id",
-    "percentage" => "Expected math.percentage instead of percentage",
-    "ceil" => "Expected math.ceil instead of ceil",
-    "floor" => "Expected math.floor instead of floor",
-    "abs" => "Expected math.abs instead of abs",
-    "random" => "Expected math.random instead of random",
-    "unit" => "Expected math.unit instead of unit",
-    "length" => "Expected list.length instead of length",
-    "nth" => "Expected list.nth instead of nth",
-    "set-nth" => "Expected list.set-nth instead of set-nth",
-    "join" => "Expected list.join instead of join",
-    "append" => "Expected list.append instead of append",
-    "zip" => "Expected list.zip instead of zip",
-    "index" => "Expected list.index instead of index",
-    "feature-exists" => "Expected meta.feature-exists instead of feature-exists",
-    "variable-exists" => "Expected meta.variable-exists instead of variable-exists",
-    "global-variable-exists" => {
-      "Expected meta.global-variable-exists instead of global-variable-exists"
-    }
-    "function-exists" => "Expected meta.function-exists instead of function-exists",
-    "mixin-exists" => "Expected meta.mixin-exists instead of mixin-exists",
-    "inspect" => "Expected meta.inspect instead of inspect",
-    "get-function" => "Expected meta.get-function instead of get-function",
-    "type-of" => "Expected meta.type-of instead of type-of",
-    "call" => "Expected meta.call instead of call",
-    "content-exists" => "Expected meta.content-exists instead of content-exists",
-    "keywords" => "Expected meta.keywords instead of keywords",
-    "simple-selectors" => "Expected selector.simple-selectors instead of simple-selectors",
-    // Fallback (should not be reached for known functions)
-    _ => "Expected a Sass module function instead of a global function",
-  }
+fn function_message(&(name, module, member): &DeprecatedGlobal) -> String {
+  let arguments = if member.contains('(') {
+    "($color, $amount)"
+  } else {
+    ""
+  };
+  format!("Expected {module}.{member} instead of {name}{arguments}")
 }
 
-/// Returns true if `name` is a deprecated global SCSS function (per stylelint-scss rules).
-fn is_deprecated_global(name: &str) -> bool {
-  matches!(
-    name,
-    "abs"
-      | "adjust-color"
-      | "adjust-hue"
-      | "append"
-      | "blue"
-      | "call"
-      | "ceil"
-      | "change-color"
-      | "comparable"
-      | "complement"
-      | "content-exists"
-      | "darken"
-      | "desaturate"
-      | "feature-exists"
-      | "floor"
-      | "function-exists"
-      | "get-function"
-      | "global-variable-exists"
-      | "green"
-      | "hue"
-      | "ie-hex-str"
-      | "index"
-      | "inspect"
-      | "is-superselector"
-      | "join"
-      | "keywords"
-      | "length"
-      | "lighten"
-      | "lightness"
-      | "list-separator"
-      | "map-get"
-      | "map-has-key"
-      | "map-keys"
-      | "map-merge"
-      | "map-remove"
-      | "map-values"
-      | "mix"
-      | "mixin-exists"
-      | "nth"
-      | "opacify"
-      | "percentage"
-      | "quote"
-      | "random"
-      | "red"
-      | "saturate"
-      | "saturation"
-      | "scale-color"
-      | "selector-append"
-      | "selector-extend"
-      | "selector-nest"
-      | "selector-parse"
-      | "selector-replace"
-      | "selector-unify"
-      | "set-nth"
-      | "simple-selectors"
-      | "str-index"
-      | "str-insert"
-      | "str-length"
-      | "str-slice"
-      | "to-lower-case"
-      | "to-upper-case"
-      | "transparentize"
-      | "type-of"
-      | "unique-id"
-      | "unit"
-      | "unitless"
-      | "unquote"
-      | "variable-exists"
-      | "zip"
-  )
+/// A call to a deprecated global function.
+struct Call {
+  function: &'static DeprecatedGlobal,
+  /// Where the function's name starts in the source.
+  offset: usize,
+  /// Whether renaming the function fixes the call.
+  fixable: bool,
 }
 
-/// The module function a deprecated global is renamed to, as
-/// `(module, member)`: `map-get` becomes `("map", "get")`.
-///
-/// Read from the rule's message, so the two cannot disagree.  `None` for
-/// the colour functions whose replacement takes different arguments, such
-/// as `darken($color, $amount)`, which a rename cannot fix.
-fn module_replacement(name: &str) -> Option<(&'static str, &'static str)> {
-  let target = function_message(name)
-    .strip_prefix("Expected ")?
-    .split(" instead of ")
-    .next()?;
-  if target.contains('(') {
-    return None;
-  }
-  target.split_once('.')
-}
-
-/// Finds the deprecated global function calls in `value`, the value as
-/// written starting at `value_start` in the source, recording each name and
-/// the offset where it starts.
-fn scan_value_for_global_functions(
-  value: &str,
-  value_start: usize,
-  calls: &mut Vec<(String, usize)>,
-) {
-  let bytes = value.as_bytes();
-  let len = bytes.len();
-  let mut i = 0;
-  let mut in_single_quote = false;
-  let mut in_double_quote = false;
-
-  while i < len {
-    // Track string context to skip function names inside strings
-    if bytes[i] == b'"' && !in_single_quote {
-      in_double_quote = !in_double_quote;
-      i += 1;
-      continue;
+/// Finds the deprecated global function calls in the value of `decl`.
+fn find_calls(decl: DeclRef, calls: &mut Vec<Call>) {
+  let value = decl.raw_value();
+  let value_fixable = decl.value_fixable();
+  value_parser::walk(&value_parser::parse(&value), &mut |node| {
+    // Upstream's `interpolationPrefix`: the name in `#{map-get($m, k)}`.
+    let name = node
+      .value
+      .strip_prefix("#{")
+      .map_or(node.value, str::trim_start);
+    if node.is_function()
+      && let Some(function) = DEPRECATED_GLOBALS
+        .iter()
+        .find(|(global, ..)| *global == name)
+    {
+      calls.push(Call {
+        function,
+        offset: decl.value_start() + node.source_index + node.value.len() - name.len(),
+        // A replacement with other arguments takes more than a rename.
+        fixable: value_fixable && !function.2.contains('('),
+      });
     }
-    if bytes[i] == b'\'' && !in_double_quote {
-      in_single_quote = !in_single_quote;
-      i += 1;
-      continue;
-    }
-    if in_single_quote || in_double_quote {
-      i += 1;
-      continue;
-    }
-
-    // Skip non-alpha/hyphen
-    if !bytes[i].is_ascii_alphabetic() && bytes[i] != b'-' {
-      i += 1;
-      continue;
-    }
-
-    // Collect function name
-    let start = i;
-    while i < len && is_word_or_hyphen_byte(bytes[i]) {
-      i += 1;
-    }
-
-    // Check if followed by `(`
-    if i < len && bytes[i] == b'(' {
-      let func_name = &value[start..i];
-
-      // Skip namespaced calls (e.g., `math.div(`, `map.get(`)
-      let is_namespaced = start > 0 && bytes[start - 1] == b'.';
-
-      if !is_namespaced && is_deprecated_global(func_name) {
-        calls.push((func_name.to_string(), value_start + start));
-      }
-    }
-
-    i += 1;
-  }
+    true
+  });
 }
 
 /// How a file loads a built-in module with `@use "sass:<module>"`.
@@ -409,33 +291,32 @@ impl Check for ScssNoGlobalFunctionNamesCheck {
   /// the order they first appear.  The fix is planned for the whole file, so
   /// no two reports add the same `@use`.  Calls whose arguments change, such
   /// as `darken()`, a module loaded `as *`, and a module whose namespace
-  /// another `@use` already takes are reported without a fix.
+  /// another `@use` already takes are reported without a fix, and so are the
+  /// calls in a value with a `//` comment, which shifts their offsets.
   fn check(&self, tree: &PostcssTree, ctx: &RuleContext) -> Vec<Diagnostic> {
     if !matches!(ctx.syntax, Syntax::Scss | Syntax::Sass) {
       return vec![];
     }
 
-    // Every declaration's value, as written (comments included), so that
-    // offsets into it are offsets into the source.
     let mut calls = Vec::new();
     for decl in tree.walk_decls() {
-      let value_start = decl.value_start();
-      let value = decl.written_value();
-      scan_value_for_global_functions(value, value_start, &mut calls);
+      find_calls(decl, &mut calls);
     }
-    calls.sort_by_key(|(_, offset)| *offset);
-
+    calls.sort_by_key(|call| call.offset);
     // Fixes are computed against SCSS; `--fix` leaves `.sass` files alone.
-    let fixable = matches!(ctx.syntax, Syntax::Scss);
+    if !matches!(ctx.syntax, Syntax::Scss) {
+      for call in &mut calls {
+        call.fixable = false;
+      }
+    }
+
     let loads = Loads::read(tree);
     let needs_load =
       |module: &str| !loads.modules.contains_key(module) && !loads.namespaces.contains(module);
     let mut missing: Vec<&'static str> = Vec::new();
-    for (name, _) in &calls {
-      if let Some((module, _)) = module_replacement(name)
-        && needs_load(module)
-        && !missing.contains(&module)
-      {
+    for call in calls.iter().filter(|call| call.fixable) {
+      let (_, module, _) = *call.function;
+      if needs_load(module) && !missing.contains(&module) {
         missing.push(module);
       }
     }
@@ -443,12 +324,13 @@ impl Check for ScssNoGlobalFunctionNamesCheck {
 
     calls
       .iter()
-      .map(|(name, offset)| {
-        let span = Span::new(*offset, name.len());
-        let diag = Diagnostic::new(NAME, function_message(name).to_string()).span(span);
-        let Some((module, member)) = module_replacement(name).filter(|_| fixable) else {
+      .map(|call| {
+        let (name, module, member) = *call.function;
+        let span = Span::new(call.offset, name.len());
+        let diag = Diagnostic::new(NAME, function_message(call.function)).span(span);
+        if !call.fixable {
           return diag;
-        };
+        }
         let namespace = match loads.modules.get(module) {
           Some(Namespace::Named(namespace)) => namespace.as_str(),
           Some(Namespace::Star) => return diag,
@@ -656,6 +538,90 @@ mod tests {
     assert_eq!(d.len(), 1);
     assert_eq!(&source[d[0].span.offset..][..4], "red(");
     assert_eq!(d[0].span.offset, 30);
+  }
+
+  #[test]
+  fn does_not_report_saturate() {
+    let rule = configured(&ScssNoGlobalFunctionNames, None);
+    // Not in stylelint-scss's reported table; also a CSS filter function.
+    for value in ["saturate(150%)", "saturate(red, 10%)"] {
+      let source = format!("a {{ filter: {value}; }}");
+      assert!(
+        rule.check_source(&scss_ctx_with_source(&source)).is_empty(),
+        "{value}"
+      );
+    }
+    let d = rule.check_source(&scss_ctx_with_source("a { c: darken(red, 5%); }"));
+    assert_eq!(d.len(), 1);
+  }
+
+  #[test]
+  fn does_not_report_calls_in_block_comments() {
+    let rule = configured(&ScssNoGlobalFunctionNames, None);
+    let source = "a { c: 1px /* map-get($m, k) */; }";
+    assert!(rule.check_source(&scss_ctx_with_source(source)).is_empty());
+    // Only the call outside the comment is reported.
+    let source = "a { c: /* map-get($m, k) */ darken(red, 5%) /* x */ red(red); }";
+    let d = rule.check_source(&scss_ctx_with_source(source));
+    assert_eq!(d.len(), 2);
+    assert_eq!(&source[d[0].span.offset..][..7], "darken(");
+    assert_eq!(&source[d[1].span.offset..][..4], "red(");
+    // An unclosed comment hides the rest of the value.
+    let source = "a { c: 1px /* map-get($m, k); }";
+    assert!(rule.check_source(&scss_ctx_with_source(source)).is_empty());
+    // A `/*` inside a string is not a comment.
+    let source = "a { c: \"/*\" map-get($m, k); }";
+    assert_eq!(rule.check_source(&scss_ctx_with_source(source)).len(), 1);
+  }
+
+  #[test]
+  fn reads_values_like_postcss_value_parser() {
+    let rule = configured(&ScssNoGlobalFunctionNames, None);
+    for value in [
+      r#""a\" map-get($m, k)""#,
+      "$map-get($m, k)",
+      "1+map-get($m, k)",
+      "url(map-get($m, k))",
+      "1px // map-get($m, k)\n",
+    ] {
+      let source = format!("a {{ c: {value}; }}");
+      assert!(
+        rule.check_source(&scss_ctx_with_source(&source)).is_empty(),
+        "{value}"
+      );
+      assert_eq!(fixed(&source), source);
+    }
+  }
+
+  #[test]
+  fn reports_and_fixes_interpolated_calls() {
+    let rule = configured(&ScssNoGlobalFunctionNames, None);
+    for (value, renamed) in [
+      ("#{map-get($m, k)}", "#{map.get($m, k)}"),
+      ("#{ map-get($m, k) }", "#{ map.get($m, k) }"),
+    ] {
+      let source = format!("a {{ c: {value}; }}");
+      let d = rule.check_source(&scss_ctx_with_source(&source));
+      assert_eq!(d.len(), 1, "{value}");
+      assert_eq!(&source[d[0].span.offset..][..8], "map-get(");
+      assert_eq!(
+        fixed(&source),
+        format!("@use \"sass:map\";\n\na {{ c: {renamed}; }}")
+      );
+    }
+  }
+
+  #[test]
+  fn reports_without_a_fix_after_an_inline_comment() {
+    let rule = configured(&ScssNoGlobalFunctionNames, None);
+    let source = "a {\n  b: 1px // c\n    map-get($m, k);\n}\n";
+    assert_eq!(rule.check_source(&scss_ctx_with_source(source)).len(), 1);
+    assert_eq!(fixed(source), source);
+    // The call left alone adds no `@use` next to one that is fixed.
+    assert_eq!(
+      fixed(&format!("{source}d {{\n  e: nth($l, 1);\n}}\n")),
+      format!("@use \"sass:list\";\n\n{source}d {{\n  e: list.nth($l, 1);\n}}\n")
+    );
   }
 
   #[test]
